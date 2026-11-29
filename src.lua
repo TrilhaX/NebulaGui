@@ -3761,9 +3761,14 @@ function Container:Button(o: ButtonOptions)
 		TextColor3 = primary and T.OnAccent or T.Text,
 	})
 	U.corner(b, 9)
-	if primary then U.new("UIGradient", { Parent = b, Color = ColorSequence.new(T.Accent, T.Accent2) }) end
+	-- a UIGradient also tints its object's own text, so on the gradient button the text lives in a child label
+	local label = b
+	if primary then
+		U.new("UIGradient", { Parent = b, Color = ColorSequence.new(T.Accent, T.Accent2) })
+		label = U.text({ Parent = b, FontFace = F.Bold, TextSize = 13, TextColor3 = T.OnAccent, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
+	end
 	U.stroke(b, primary and T.Glow or T.Accent, primary and 0.6 or 0.2)
-	Tr.Register(b, o.Name or "Button")
+	Tr.Register(label, o.Name or "Button")
 	local scale = U.new("UIScale", { Parent = b })
 	local idle = primary and 0 or 0.82
 	U.hover(b, function()
@@ -3776,9 +3781,9 @@ function Container:Button(o: ButtonOptions)
 		U.tween(scale, 0.15, { Scale = 1 })
 		U.safe(o.Callback)
 	end)
-	self.Window:_Index(self, o.Name, b, row)
+	self.Window:_Index(self, o.Name, label, row)
 	local e = element(row, o)
-	function e:SetText(t) Tr.Register(b, t) end
+	function e:SetText(t) Tr.Register(label, t) end
 	return e
 end
 
