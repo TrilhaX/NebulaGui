@@ -41,6 +41,7 @@ local F = {} -- fonts
 local U = {} -- utilities
 local Tr = {} -- translator
 local FS = {} -- file system
+local Th = {} -- customization (presets, colors, fonts)
 local Window = {}
 Window.__index = Window
 local Tab = {}
@@ -61,13 +62,16 @@ do
 	T.Border = hex("2A2140")
 	T.BorderHi = hex("3B2D5C")
 	T.Accent = hex("8B5CF6")
+	T.Accent2 = hex("D946EF") -- second color of the accent gradients
 	T.Glow = hex("C4B5FD")
 	T.Text = hex("EEEAF8")
 	T.Muted = hex("A49CBA")
 	T.Faint = hex("5E5577")
 	T.Danger = hex("F472B6")
 	T.DangerText = hex("F9A8D4")
+	T.OnAccent = hex("FDFCFF") -- text drawn on top of the accent gradient
 	T.White = Color3.new(1, 1, 1)
+	T.Opacity = 1 -- window background opacity (customizable)
 	T.Roundness = 1.65 -- multiplies every corner radius (1 = original, higher = rounder)
 
 	local fam = "rbxasset://fonts/families/Montserrat.json"
@@ -75,6 +79,8 @@ do
 	F.Medium = Font.new(fam, Enum.FontWeight.Medium)
 	F.SemiBold = Font.new(fam, Enum.FontWeight.SemiBold)
 	F.Bold = Font.new(fam, Enum.FontWeight.Bold)
+	F.Title = Font.new(fam, Enum.FontWeight.Bold) -- page title / brand (customizable separately)
+	F.Family, F.TitleFamily = fam, fam
 
 	local ok = pcall(function() return Enum.Font.Montserrat end)
 	F.Measure = ok and Enum.Font.Montserrat or Enum.Font.Gotham
@@ -108,6 +114,8 @@ export type WindowOptions = {
 	FloatImage: string?,
 	StartHidden: boolean?,
 	CustomCursor: boolean?,
+	Footer: (string | boolean)?,
+	Version: string?,
 }
 
 -- fields every named row understands (Settings adds a gear that opens the side panel)
@@ -159,7 +167,7 @@ export type ReorderListOptions = {
 	OnClick: ((item: ReorderItem, index: number) -> ())?,
 }
 export type TabOptions = { Name: string?, Icon: string? }
-export type SectionOptions = { Name: string?, Description: string?, Side: ("Left" | "Right")? }
+export type SectionOptions = { Name: string?, Description: string?, Side: ("Left" | "Right")?, Icon: string?, Open: boolean?, Collapsible: boolean? }
 export type NotifyOptions = { Title: string?, Content: string?, Duration: number?, Icon: string?, Translate: boolean?, Force: boolean? }
 export type DialogButton = { Name: string?, Primary: boolean?, Callback: (() -> ())? }
 export type DialogOptions = { Title: string?, Content: string?, Buttons: { DialogButton }? }
@@ -247,7 +255,9 @@ do
 	end
 
 	function U.corner(o, r)
-		return U.new("UICorner", { Parent = o, CornerRadius = UDim.new(0, math.floor((r or 8) * T.Roundness + 0.5)) })
+		local c = U.new("UICorner", { Parent = o, CornerRadius = UDim.new(0, math.floor((r or 8) * T.Roundness + 0.5)) })
+		c:SetAttribute("NebulaR", r or 8) -- base radius, so the roundness setting can rescale it later
+		return c
 	end
 
 	function U.round(o)
@@ -311,6 +321,7 @@ do
 	end
 
 	local measureCache, measureCount = {}, 0
+	function U.measureReset() measureCache, measureCount = {}, 0 end
 	function U.measure(text, size, width)
 		if text == nil or text == "" then return Vector2.new(0, 0) end
 		width = math.floor(width or 1e4)
@@ -510,6 +521,14 @@ do
 			U.round(k)
 		end
 	end
+	builders.palette = function(h, c)
+		ring(h, c, 0.92, 0.5, 0.5, 1.6)
+		for _, pt in ipairs({ { 0.34, 0.36 }, { 0.62, 0.3 }, { 0.3, 0.64 }, { 0.68, 0.6 } }) do
+			local d = bar(h, c, 0, 0, pt[1], pt[2])
+			d.Size = UDim2.fromScale(0.17, 0.17)
+			U.round(d)
+		end
+	end
 	builders.grip = function(h, c)
 		for _, x in ipairs({ 0.32, 0.68 }) do
 			for _, y in ipairs({ 0.2, 0.5, 0.8 }) do
@@ -597,6 +616,7 @@ do
 			local img = U.new("ImageLabel", { Parent = parent, BackgroundTransparency = 1, Image = image, ScaleType = Enum.ScaleType.Fit, Size = UDim2.fromOffset(size, size) })
 			for k, v in pairs(props or {}) do img[k] = v end
 			U.round(img)
+			U.stroke(img, T.Accent, 0.25, 1.5)
 			return img
 		end
 		return U.logo(parent, size, true, props)
@@ -915,9 +935,12 @@ function Nebula:Window(o: WindowOptions?)
 	if type(o.Icons) == "table" then
 		for k, v in pairs(o.Icons) do Nebula.Icons[k] = v end
 	end
-	if type(o.Theme) == "table" then
+	-- the player's own look (Customize panel) wins over the script's Theme option
+	Th.Load()
+	if type(o.Theme) == "table" and not Th.Data.Theme then
 		for k, v in pairs(o.Theme) do T[k] = v end
 	end
+	if #Nebula.Windows == 0 or not Th.Rendered then Th.Rendered = Th.Capture() end
 	local self = setmetatable({}, Window)
 	self.Title = o.Title or "NebulaGui"
 	if o.Logo == false then
@@ -957,6 +980,8 @@ function Nebula:Window(o: WindowOptions?)
 	self.HideNotice = o.HideNotice ~= false
 	self.BlackHole = o.BlackHole -- false = plain fade/scale instead of the black hole animation
 	self.CustomCursor = o.CustomCursor ~= false -- own cursor drawn above every game GUI while open
+	self.FooterOpt = o.Footer
+	self.Version = o.Version
 
 	FS.mkdir(self.Folder .. "/configs")
 	self.Settings = FS.readJSON(self.Folder .. "/nebula.json") or {}
@@ -971,6 +996,8 @@ function Nebula:Window(o: WindowOptions?)
 	self:_BuildShell()
 	self:_BuildSidebar(o)
 	self:_BuildHeader()
+	self:_BuildFooter()
+	self:_ApplyOpacity()
 	self:_BuildFloat(o)
 	if o.Logo == nil then
 		-- swap the fallback logo for the OneHub thumbnail once it is on disk
@@ -1092,7 +1119,19 @@ function Window:_BuildShell()
 		ClipsDescendants = true,
 	})
 	U.corner(main, 14)
-	U.stroke(main, T.Border)
+	-- rim lit by the accent colors on two corners
+	local rim = U.stroke(main, T.White, 0, 1.2)
+	U.new("UIGradient", {
+		Parent = rim,
+		Rotation = 35,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, T.Accent),
+			ColorSequenceKeypoint.new(0.3, T.Border),
+			ColorSequenceKeypoint.new(0.7, T.Border),
+			ColorSequenceKeypoint.new(1, T.Accent2),
+		}),
+	})
+	U.new("UIGradient", { Parent = main, Rotation = 90, Color = ColorSequence.new(T.White, Color3.fromRGB(206, 206, 206)) })
 	self.Main = main
 
 	self.Content = U.new("Frame", {
@@ -1195,7 +1234,8 @@ function Window:_BuildSidebar(o)
 	local brand = U.new("Frame", { Parent = side, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 16), Size = UDim2.new(1, -32, 0, 34) })
 	self._logoImages = self._logoImages or {}
 	table.insert(self._logoImages, U.brandLogo(brand, 30, self.Logo, { Position = UDim2.fromOffset(0, 2) }))
-	self.TitleLabel = U.text({ Parent = brand, Text = self.Title, FontFace = F.Bold, TextSize = 15, Position = UDim2.fromOffset(40, 1), Size = UDim2.new(1, -40, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd })
+	self.TitleLabel = U.text({ Parent = brand, Text = self.Title, FontFace = F.Title, TextSize = 15, Position = UDim2.fromOffset(40, 1), Size = UDim2.new(1, -40, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd })
+	self.TitleLabel:SetAttribute("NebulaTitle", true)
 	self.SubtitleLabel = U.text({ Parent = brand, Text = self.Subtitle, TextSize = 11, TextColor3 = T.Muted, Position = UDim2.fromOffset(40, 19), Size = UDim2.new(1, -40, 0, 14), TextTruncate = Enum.TextTruncate.AtEnd })
 
 	local profileH = o.HideProfile and 0 or 62
@@ -1274,15 +1314,16 @@ function Window:_HeaderButton(name, kind, solid)
 	})
 	U.corner(b, 8)
 	if solid then U.stroke(b, T.Border) end
-	local idle = solid and T.Text or T.Muted
-	local hot = solid and T.Glow or T.Text
-	local ic = U.icon(kind, b, solid and 16 or 14, idle, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	-- read at hover time: the theme can change while the window is open
+	local function idle() return solid and T.Text or T.Muted end
+	local function hot() return solid and T.Glow or T.Text end
+	local ic = U.icon(kind, b, solid and 16 or 14, idle(), { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
 	U.hover(b, function()
 		if not solid then U.tween(b, 0.15, { BackgroundTransparency = 0 }) end
-		U.iconColor(ic, hot)
+		U.iconColor(ic, hot())
 	end, function()
 		if not solid then U.tween(b, 0.15, { BackgroundTransparency = 1 }) end
-		U.iconColor(ic, idle)
+		U.iconColor(ic, idle())
 	end)
 	return b
 end
@@ -1303,7 +1344,8 @@ function Window:_BuildHeader()
 	U.stroke(self.Burger, T.BorderHi)
 	U.onClick(self.Burger, function() self:_Drawer(true) end)
 
-	self.TabTitle = U.text({ Parent = header, FontFace = F.Bold, TextSize = 14, TextTruncate = Enum.TextTruncate.AtEnd })
+	self.TabTitle = U.text({ Parent = header, FontFace = F.Title, TextSize = 20, TextTruncate = Enum.TextTruncate.AtEnd })
+	self.TabTitle:SetAttribute("NebulaTitle", true)
 
 	-- drag the window by the header
 	local base
@@ -1325,6 +1367,9 @@ function Window:_BuildHeader()
 		if not self.LangLabel.Parent then return "remove" end
 		self.LangLabel.Text = string.upper(Tr.Lang)
 	end)
+
+	self.ThemeBtn = self:_HeaderButton("Customize", "palette", true)
+	U.onClick(self.ThemeBtn, function() self:OpenCustomize() end)
 
 	self.GearBtn = self:_HeaderButton("Settings", "gear", true)
 	self.GearBtn.Visible = false
@@ -1685,6 +1730,12 @@ function Window:_LayoutHeader()
 	right -= 40
 	self.LangBtn.Position = UDim2.fromOffset(right - 58, 10)
 	right -= 66
+	-- very narrow windows drop it (Settings > Customize interface still opens the panel)
+	self.ThemeBtn.Visible = W >= 360
+	if self.ThemeBtn.Visible then
+		self.ThemeBtn.Position = UDim2.fromOffset(right - 32, 10)
+		right -= 40
+	end
 	if #self._globals > 0 then
 		self.GearBtn.Visible = true
 		self.GearBtn.Position = UDim2.fromOffset(right - 32, 10)
@@ -2416,6 +2467,39 @@ end
 
 function Window:SetKeybind(key)
 	self.Keybind = key
+	self:_UpdateFooter()
+end
+
+-- bottom bar: script info on the left, toggle key + version on the right (Footer = false hides it)
+local FOOTER_H = 30
+function Window:_BuildFooter()
+	if self.FooterOpt == false then return end
+	self.Pages.Size = UDim2.new(1, 0, 1, -HEADER_H - FOOTER_H)
+	local f = U.new("Frame", { Parent = self.Content, Name = "Footer", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, FOOTER_H) })
+	U.new("Frame", { Parent = f, BackgroundColor3 = T.Border, Size = UDim2.new(1, 0, 0, 1) })
+	self.FooterLeft = U.text({ Parent = f, FontFace = F.Medium, TextSize = 11, TextColor3 = T.Text, Position = UDim2.fromOffset(18, 0), Size = UDim2.new(0.55, -18, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	-- leaves room for the resize grip in the corner
+	self.FooterRight = U.text({ Parent = f, TextSize = 11, TextColor3 = T.Faint, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -32, 0, 0), Size = UDim2.new(0.45, -32, 1, 0), TextXAlignment = Enum.TextXAlignment.Right, TextTruncate = Enum.TextTruncate.AtEnd })
+	self:_UpdateFooter()
+	table.insert(Tr.Listeners, function()
+		if not f.Parent then return "remove" end
+		self:_UpdateFooter()
+	end)
+end
+
+function Window:_UpdateFooter()
+	if not self.FooterLeft then return end
+	local left = type(self.FooterOpt) == "string" and self.FooterOpt or (self.Subtitle ~= "" and (self.Title .. "  |  " .. self.Subtitle) or self.Title)
+	self.FooterLeft.Text = left
+	local parts = {}
+	if not TOUCH and self.Keybind then table.insert(parts, self.Keybind.Name .. " " .. Tr.Get("toggles the menu")) end
+	if self.Version then table.insert(parts, "v" .. tostring(self.Version)) end
+	self.FooterRight.Text = table.concat(parts, "    ")
+end
+
+function Window:SetFooter(text)
+	self.FooterOpt = text
+	self:_UpdateFooter()
 end
 
 function Window:SetLanguage(code)
@@ -2484,6 +2568,7 @@ function Window:SelectTab(tab)
 		t.Page.Visible = on
 		U.tween(t.Button, 0.18, { BackgroundTransparency = on and 0.84 or 1 })
 		U.tween(t.Stroke, 0.18, { Transparency = on and 0.6 or 1 })
+		if t.Bar then U.tween(t.Bar, 0.18, { BackgroundTransparency = on and 0 or 1 }) end
 		t.Label.TextColor3 = on and T.Text or T.Muted
 		t.Label.FontFace = on and F.SemiBold or F.Medium
 		if t.Icon then t.Icon.ImageColor3 = on and T.Glow or T.Muted end
@@ -2520,6 +2605,10 @@ function Window:Tab(arg: string | TabOptions)
 		x = 34
 	end
 	tab.Label = U.text({ Parent = btn, TextColor3 = T.Muted, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -x - 8, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	-- accent bar on the left of the selected tab
+	tab.Bar = U.new("Frame", { Parent = btn, BackgroundColor3 = T.White, BackgroundTransparency = 1, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 2, 0.5, 0), Size = UDim2.new(0, 3, 0.56, 0) })
+	U.round(tab.Bar)
+	U.new("UIGradient", { Parent = tab.Bar, Rotation = 90, Color = ColorSequence.new(T.Accent, T.Accent2) })
 	Tr.Register(tab.Label, tab.Name)
 	tab.Button = btn
 	U.hover(btn, function()
@@ -3039,17 +3128,49 @@ function Tab:Section(arg: string | SectionOptions)
 	})
 	U.corner(f, 12)
 	U.stroke(f, T.Border)
-	U.pad(f, 14)
-	U.list(f, 12)
+	U.list(f, 0)
+	-- body holds the elements; the header (icon, name, collapse arrow) sits above a divider
+	local body = U.new("Frame", { Parent = f, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 3 })
+	U.pad(body, 14)
+	U.list(body, 12)
+	local setOpen
 	if o.Name then
-		local t = U.text({ Parent = f, FontFace = F.Bold, TextSize = 11, TextColor3 = T.Glow, Size = UDim2.new(1, 0, 0, 14), LayoutOrder = -2 })
-		Tr.Register(t, string.upper(o.Name))
+		local head = U.button({ Parent = f, Size = UDim2.new(1, 0, 0, 44), LayoutOrder = 1 })
+		local x = 16
+		if o.Icon then
+			if string.find(o.Icon, "://", 1, true) then
+				U.new("ImageLabel", { Parent = head, BackgroundTransparency = 1, Image = o.Icon, ImageColor3 = T.Glow, Position = UDim2.new(0, 16, 0.5, -8), Size = UDim2.fromOffset(16, 16) })
+			else
+				U.icon(o.Icon, head, 16, T.Glow, { Position = UDim2.new(0, 16, 0.5, -8) })
+			end
+			x = 42
+		end
+		local t = U.text({ Parent = head, FontFace = F.SemiBold, TextSize = 14, TextColor3 = T.Text, Position = UDim2.fromOffset(x, 0), Size = UDim2.new(1, -x - 44, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+		Tr.Register(t, o.Name)
+		local line = U.new("Frame", { Parent = f, BackgroundColor3 = T.Border, Size = UDim2.new(1, 0, 0, 1), LayoutOrder = 2 })
+		if o.Collapsible ~= false then
+			local chev
+			setOpen = function(v)
+				body.Visible = v
+				line.Visible = v
+				if chev then chev:Destroy() end
+				chev = U.icon(v and "up" or "down", head, 12, T.Muted, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0) })
+				if v then self:_RelayoutSoon() end
+			end
+			local open = o.Open ~= false
+			setOpen(open)
+			U.onClick(head, function()
+				open = not open
+				setOpen(open)
+			end)
+		end
 	end
 	if o.Description then
-		local d = U.text({ Parent = f, TextSize = 11, TextColor3 = T.Muted, TextWrapped = true, Size = UDim2.fromScale(1, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = -1 })
+		local d = U.text({ Parent = body, TextSize = 11, TextColor3 = T.Muted, TextWrapped = true, Size = UDim2.fromScale(1, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = -1 })
 		Tr.Register(d, o.Description)
 	end
-	local c = Container.new(self.Window, self, f, nil)
+	local c = Container.new(self.Window, self, body, nil)
+	c.SetOpen = setOpen
 	c.Frame, c.Side, c.Index = f, side, idx
 	table.insert(self.Sections, c)
 	f.Parent = (self.Window.Cols ~= 1 and side == "Right") and self.Right or self.Left
@@ -3169,12 +3290,17 @@ function Container:Toggle(o: ToggleOptions)
 	local track = U.new("Frame", { Parent = ctrl, BackgroundColor3 = T.Border, Size = UDim2.fromScale(1, 1) })
 	U.round(track)
 	local glow = U.stroke(track, T.Accent, 1, 2)
+	-- accent gradient fades in when the toggle is on
+	local fillG = U.new("Frame", { Parent = track, BackgroundColor3 = T.White, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
+	U.round(fillG)
+	U.new("UIGradient", { Parent = fillG, Color = ColorSequence.new(T.Accent, T.Accent2) })
 	local knob = U.new("Frame", {
 		Parent = track,
 		BackgroundColor3 = T.Muted,
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 3, 0.5, 0),
 		Size = UDim2.fromOffset(16, 16),
+		ZIndex = 2,
 	})
 	U.round(knob)
 	local e = element(row, o)
@@ -3184,6 +3310,7 @@ function Container:Toggle(o: ToggleOptions)
 		U.tween(track, t, { BackgroundColor3 = on and T.Accent or T.Border })
 		U.tween(knob, t, { Position = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = on and T.White or T.Muted })
 		U.tween(glow, t, { Transparency = on and 0.55 or 1 })
+		U.tween(fillG, t, { BackgroundTransparency = on and 0 or 1 })
 	end
 	function e:Set(v, silent)
 		e.Value = v == true
@@ -3210,8 +3337,9 @@ function Container:Slider(o: SliderOptions)
 	local bar = U.button({ Parent = row, Size = UDim2.fromOffset(100, 22) })
 	local track = U.new("Frame", { Parent = bar, BackgroundColor3 = T.Border, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 6) })
 	U.round(track)
-	local fill = U.new("Frame", { Parent = track, BackgroundColor3 = T.Accent, Size = UDim2.fromScale(0, 1) })
+	local fill = U.new("Frame", { Parent = track, BackgroundColor3 = T.White, Size = UDim2.fromScale(0, 1) })
 	U.round(fill)
+	U.new("UIGradient", { Parent = fill, Color = ColorSequence.new(T.Accent, T.Accent2) })
 	local knob = U.new("Frame", { Parent = bar, BackgroundColor3 = T.Text, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(16, 16) })
 	U.round(knob)
 	U.stroke(knob, T.Glow, 0.5, 3)
@@ -3625,14 +3753,15 @@ function Container:Button(o: ButtonOptions)
 	local primary = o.Primary == true
 	local b = U.button({
 		Parent = row,
-		BackgroundColor3 = T.Accent,
+		BackgroundColor3 = primary and T.White or T.Accent,
 		BackgroundTransparency = primary and 0 or 0.82,
 		Size = UDim2.fromScale(1, 1),
 		FontFace = primary and F.Bold or F.SemiBold,
 		TextSize = primary and 13 or 12,
-		TextColor3 = primary and T.White or T.Text,
+		TextColor3 = primary and T.OnAccent or T.Text,
 	})
 	U.corner(b, 9)
+	if primary then U.new("UIGradient", { Parent = b, Color = ColorSequence.new(T.Accent, T.Accent2) }) end
 	U.stroke(b, primary and T.Glow or T.Accent, primary and 0.6 or 0.2)
 	Tr.Register(b, o.Name or "Button")
 	local scale = U.new("UIScale", { Parent = b })
@@ -3941,10 +4070,12 @@ function Window:GetSize() return self.Desired end
 function Window:SetTitle(t)
 	self.Title = t
 	self.TitleLabel.Text = tostring(t)
+	self:_UpdateFooter()
 end
 function Window:SetSubtitle(t)
 	self.Subtitle = t
 	self.SubtitleLabel.Text = tostring(t)
+	self:_UpdateFooter()
 end
 Window.UpdateTitle = Window.SetTitle
 Window.UpdateSubtitle = Window.SetSubtitle
@@ -4160,6 +4291,7 @@ end
 -- Ready-made "Interface" section with every extra
 function Window:SettingsSection(tab, sectionName)
 	local s = tab:Section({ Name = sectionName or "Interface" })
+	s:Button({ Name = "Customize interface", Primary = true, Callback = function() self:OpenCustomize() end })
 	s:Slider({ Name = "UI size", Min = 0.5, Max = 1.5, Step = 0.05, Default = self.UserScale, Suffix = "x", ApplyOnRelease = true, Callback = function(v) self:SetScale(v) end })
 	s:Keybind({ Name = "Toggle UI key", Default = self.Keybind, Changed = function(k) if k then self:SetKeybind(k) end end })
 	s:Toggle({ Name = "Notifications", Default = self.NotificationsEnabled, Callback = function(v) self:SetNotificationsState(v) end })
@@ -4673,7 +4805,8 @@ function Container:Header(arg: string | HeaderOptions)
 	-- bigger, with breathing room above (except when it's the first thing in the section)
 	local first = self._n == 0
 	local row = self:_NewRow(first and 22 or 32)
-	local l = U.text({ Parent = row, Name = "Title", FontFace = F.Bold, TextSize = 16, TextColor3 = T.Text, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, -14, 1, 0), Position = UDim2.fromOffset(14, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	local l = U.text({ Parent = row, Name = "Title", FontFace = F.Title, TextSize = 16, TextColor3 = T.Text, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, -14, 1, 0), Position = UDim2.fromOffset(14, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	l:SetAttribute("NebulaTitle", true)
 	local mark = U.new("Frame", { Parent = row, BackgroundColor3 = T.Accent, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, -3), Size = UDim2.fromOffset(4, 14) })
 	U.round(mark)
 	Tr.Register(l, o.Name or o.Text or "")
@@ -5352,6 +5485,480 @@ do
 			return e
 		end
 	end
+end
+
+---------------------------------------------------------------------------
+-- Customization: presets, colors, fonts, roundness, opacity (shared by every hub)
+-- saved in NebulaGui/theme.json, so a look picked in one script follows the player to all of them
+---------------------------------------------------------------------------
+do
+	Th.File = "NebulaGui/theme.json"
+	Th.Data = { Custom = {} }
+	Th.Keys = {
+		"Background", "Surface", "Sidebar", "Elevated", "Elevated2", "Border", "BorderHi",
+		"Accent", "Accent2", "Glow", "Text", "Muted", "Faint", "Danger", "DangerText", "OnAccent",
+	}
+	-- { shown name, font family file, Enum.Font name used to measure text }
+	Th.Fonts = {
+		{ "Montserrat", "Montserrat", "Montserrat" },
+		{ "Gotham", "GothamSSm", "Gotham" },
+		{ "Builder Sans", "BuilderSans", "BuilderSans" },
+		{ "Ubuntu", "Ubuntu", "Ubuntu" },
+		{ "Nunito", "Nunito", "Nunito" },
+		{ "Source Sans", "SourceSansPro", "SourceSans" },
+		{ "Roboto", "Roboto", "Roboto" },
+		{ "Titillium", "TitilliumWeb", "TitilliumWeb" },
+		{ "Josefin Sans", "JosefinSans", "JosefinSans" },
+		{ "Oswald", "Oswald", "Oswald" },
+		{ "Merriweather", "Merriweather", "Merriweather" },
+		{ "Fredoka", "FredokaOne", "FredokaOne" },
+		{ "Michroma", "Michroma", "Michroma" },
+	}
+	Th.FontNames = {}
+	for _, f in ipairs(Th.Fonts) do table.insert(Th.FontNames, f[1]) end
+
+	Th.Order = { "Nebula", "Crimson Gold", "Midnight", "Emerald", "Sakura", "Sunset", "Mono" }
+	Th.Presets = {
+		Nebula = {
+			Background = "07060B", Surface = "100C18", Sidebar = "0B0812", Elevated = "181225", Elevated2 = "241B38",
+			Border = "2A2140", BorderHi = "3B2D5C", Accent = "8B5CF6", Accent2 = "D946EF", Glow = "C4B5FD",
+			Text = "EEEAF8", Muted = "A49CBA", Faint = "5E5577", Danger = "F472B6", DangerText = "F9A8D4", OnAccent = "FDFCFF",
+			Font = "Montserrat", TitleFont = "Montserrat", Roundness = 1.65, Opacity = 1,
+		},
+		["Crimson Gold"] = {
+			Background = "0B0607", Surface = "160B0D", Sidebar = "110809", Elevated = "1E1013", Elevated2 = "2C171B",
+			Border = "3A1E23", BorderHi = "54292F", Accent = "E6A53A", Accent2 = "E2445C", Glow = "F5CF8A",
+			Text = "F3ECEA", Muted = "B39C9E", Faint = "6E5559", Danger = "F87171", DangerText = "FCA5A5", OnAccent = "1A0D0F",
+			Font = "Builder Sans", TitleFont = "Merriweather", Roundness = 1.4, Opacity = 1,
+		},
+		Midnight = {
+			Background = "05070D", Surface = "0B1020", Sidebar = "080C18", Elevated = "121A30", Elevated2 = "1B2644",
+			Border = "24304F", BorderHi = "34446E", Accent = "3B82F6", Accent2 = "06B6D4", Glow = "93C5FD",
+			Text = "E8EEF9", Muted = "98A6C2", Faint = "55627E", Danger = "F472B6", DangerText = "F9A8D4", OnAccent = "FCFDFF",
+			Font = "Gotham", TitleFont = "Gotham", Roundness = 1.3, Opacity = 1,
+		},
+		Emerald = {
+			Background = "050A08", Surface = "0A1410", Sidebar = "08100D", Elevated = "102019", Elevated2 = "183026",
+			Border = "1F3A2F", BorderHi = "2C5242", Accent = "10B981", Accent2 = "A3E635", Glow = "6EE7B7",
+			Text = "E7F5EE", Muted = "94B5A6", Faint = "52705F", Danger = "FB7185", DangerText = "FDA4AF", OnAccent = "04140D",
+			Font = "Ubuntu", TitleFont = "Ubuntu", Roundness = 1.5, Opacity = 1,
+		},
+		Sakura = {
+			Background = "0D070B", Surface = "170C13", Sidebar = "12090F", Elevated = "22111C", Elevated2 = "32182A",
+			Border = "3E2034", BorderHi = "5A2E4B", Accent = "F472B6", Accent2 = "A78BFA", Glow = "FBCFE8",
+			Text = "FBEFF6", Muted = "C4A2B6", Faint = "7A5A6D", Danger = "FB7185", DangerText = "FDA4AF", OnAccent = "FFFDFE",
+			Font = "Nunito", TitleFont = "Fredoka", Roundness = 2.1, Opacity = 1,
+		},
+		Sunset = {
+			Background = "0C0706", Surface = "170D0A", Sidebar = "120A08", Elevated = "22130E", Elevated2 = "321C15",
+			Border = "40241A", BorderHi = "5C3426", Accent = "F97316", Accent2 = "EC4899", Glow = "FDBA74",
+			Text = "FBF0EA", Muted = "C4A596", Faint = "7A5D50", Danger = "F43F5E", DangerText = "FDA4AF", OnAccent = "FFFDFC",
+			Font = "Josefin Sans", TitleFont = "Oswald", Roundness = 1.65, Opacity = 1,
+		},
+		Mono = {
+			Background = "060606", Surface = "0E0E0F", Sidebar = "0A0A0B", Elevated = "161618", Elevated2 = "222225",
+			Border = "2A2A2E", BorderHi = "3C3C42", Accent = "E4E4E7", Accent2 = "9F9FA6", Glow = "F4F4F5",
+			Text = "EDEDEE", Muted = "A1A1A6", Faint = "5F5F66", Danger = "F87171", DangerText = "FCA5A5", OnAccent = "0B0B0C",
+			Font = "Titillium", TitleFont = "Michroma", Roundness = 0.8, Opacity = 1,
+		},
+	}
+
+	local function fontInfo(name)
+		for _, f in ipairs(Th.Fonts) do
+			if f[1] == name then return f end
+		end
+		return Th.Fonts[1]
+	end
+	local function family(name) return "rbxasset://fonts/families/" .. fontInfo(name)[2] .. ".json" end
+	Th.Family = family
+
+	function Th.SetFonts(body, title)
+		body, title = fontInfo(body)[1], fontInfo(title or body)[1]
+		Th.FontName, Th.TitleName = body, title
+		local fam, tfam = family(body), family(title)
+		F.Family, F.TitleFamily = fam, tfam
+		F.Regular = Font.new(fam, Enum.FontWeight.Regular)
+		F.Medium = Font.new(fam, Enum.FontWeight.Medium)
+		F.SemiBold = Font.new(fam, Enum.FontWeight.SemiBold)
+		F.Bold = Font.new(fam, Enum.FontWeight.Bold)
+		F.Title = Font.new(tfam, Enum.FontWeight.Bold)
+		local ok, enum = pcall(function() return Enum.Font[fontInfo(body)[3]] end)
+		F.Measure = ok and enum or Enum.Font.Gotham
+		if U.measureReset then U.measureReset() end
+	end
+	Th.SetFonts("Montserrat", "Montserrat")
+
+	local function hex(c) return c:ToHex():lower() end
+
+	-- what the screen shows right now (the diff against T is what Commit repaints)
+	function Th.Capture()
+		local s = {}
+		for _, k in ipairs(Th.Keys) do s[k] = hex(T[k]) end
+		s.Font, s.TitleFont = Th.FontName, Th.TitleName
+		s.Roundness, s.Opacity = T.Roundness, T.Opacity or 1
+		return s
+	end
+
+	function Th.FromData(d)
+		if type(d) ~= "table" then return end
+		for _, k in ipairs(Th.Keys) do
+			if type(d[k]) == "string" then
+				local ok, c = pcall(Color3.fromHex, d[k])
+				if ok then T[k] = c end
+			end
+		end
+		if type(d.Font) == "string" then Th.SetFonts(d.Font, d.TitleFont) end
+		if tonumber(d.Roundness) then T.Roundness = math.clamp(tonumber(d.Roundness), 0, 3) end
+		if tonumber(d.Opacity) then T.Opacity = math.clamp(tonumber(d.Opacity), 0.5, 1) end
+	end
+
+	-- two keys with the same color could never be told apart again: nudge the new one by 1
+	function Th.Unique(key, c)
+		for _ = 1, 12 do
+			local h, clash = hex(c), (hex(c) == "ffffff" or hex(c) == "000000")
+			for _, k in ipairs(Th.Keys) do
+				if k ~= key and hex(T[k]) == h then clash = true break end
+			end
+			if not clash then return c end
+			local r, g, b = math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
+			c = Color3.fromRGB(r, g, b < 255 and b + 1 or b - 1)
+		end
+		return c
+	end
+
+	function Th.Load()
+		if Th.Loaded then return end
+		Th.Loaded = true
+		local d = FS.readJSON(Th.File)
+		if type(d) == "table" then
+			Th.Data = d
+			if type(d.Custom) ~= "table" then d.Custom = {} end
+			Th.FromData(d.Theme)
+		end
+	end
+
+	function Th.Save()
+		if Th._saving then return end
+		Th._saving = true
+		task.delay(0.6, function()
+			Th._saving = false
+			Th.Data.Theme = Th.Capture()
+			FS.mkdir("NebulaGui")
+			FS.writeJSON(Th.File, Th.Data)
+		end)
+	end
+
+	local function repaint(pass2)
+		local old = Th.Rendered
+		if not old then return end
+		local now = Th.Capture()
+		local map, used = {}, {}
+		for _, k in ipairs(Th.Keys) do used[now[k]] = true end
+		for _, k in ipairs(Th.Keys) do
+			-- second pass only fixes colors left behind by tweens that were still running
+			if old[k] ~= now[k] and not (pass2 and used[old[k]]) then map[old[k]] = T[k] end
+		end
+		local fontOld = old.Font ~= now.Font and family(old.Font) or nil
+		local titleOld = old.TitleFont ~= now.TitleFont and family(old.TitleFont) or nil
+		local round = old.Roundness ~= now.Roundness
+		for _, w in ipairs(Nebula.Windows) do
+			pcall(w._Retheme, w, map, fontOld, titleOld, round)
+		end
+		return now
+	end
+
+	function Th.Commit()
+		local now = repaint(false)
+		if not now then return end
+		local before = Th.Rendered
+		Th.Rendered = now
+		task.delay(0.4, function()
+			if Th.Rendered ~= now then return end
+			Th.Rendered = before
+			repaint(true)
+			Th.Rendered = now
+		end)
+		for _, w in ipairs(Nebula.Windows) do
+			if w._custSync then pcall(w._custSync) end
+		end
+	end
+
+	-- coalesced: dragging a color picker repaints at most ~20 times a second
+	function Th.Changed()
+		Th.Save()
+		if Th._pending then return end
+		Th._pending = true
+		task.delay(0.05, function()
+			Th._pending = false
+			Th.Commit()
+		end)
+	end
+
+	function Th.ApplyPreset(name)
+		local p = Th.Presets[name] or Th.Data.Custom[name]
+		if not p then return end
+		Th.LastEdit = nil
+		Th.FromData(p)
+		Th.Data.Preset = name
+		Th.Changed()
+	end
+
+	-- editing one color also derives its lighter/darker companions
+	function Th.SetColor(key, c)
+		Th.LastEdit = key
+		T[key] = Th.Unique(key, c)
+		local white, black = Color3.new(1, 1, 1), Color3.new(0, 0, 0)
+		local derived = {}
+		if key == "Accent" then derived.Glow = T.Accent:Lerp(white, 0.55) end
+		if key == "Surface" then derived.Background = T.Surface:Lerp(black, 0.4) end
+		if key == "Elevated" then derived.Elevated2 = T.Elevated:Lerp(T.Text, 0.07) end
+		if key == "Border" then derived.BorderHi = T.Border:Lerp(T.Text, 0.12) end
+		if key == "Text" then
+			derived.Muted = T.Text:Lerp(T.Surface, 0.35)
+			derived.Faint = T.Text:Lerp(T.Surface, 0.62)
+		end
+		for k, v in pairs(derived) do T[k] = Th.Unique(k, v) end
+		Th.Data.Preset = nil
+		Th.Changed()
+	end
+
+	function Th.SetFont(body, title)
+		Th.SetFonts(body or Th.FontName, title or Th.TitleName)
+		Th.Data.Preset = nil
+		Th.Changed()
+	end
+
+	function Th.SetNumber(key, v)
+		T[key] = v
+		Th.Data.Preset = nil
+		Th.Changed()
+	end
+
+	function Th.SaveCustom(name)
+		name = U.cleanName(name)
+		if name == "" or Th.Presets[name] then return false end
+		Th.Data.Custom[name] = Th.Capture()
+		Th.Data.Preset = name
+		Th.Save()
+		return true
+	end
+
+	function Th.DeleteCustom(name)
+		Th.Data.Custom[name] = nil
+		if Th.Data.Preset == name then Th.Data.Preset = nil end
+		Th.Save()
+	end
+end
+
+Nebula.Customize = Th
+
+-- repaints this window after a theme change: colors are swapped by value, so nothing
+-- has to remember which theme key it was built with
+function Window:_Retheme(map, fontOld, titleOld, round)
+	if self._destroyed or not self.Gui then return end
+	local skip = {}
+	local all = self.Gui:GetDescendants()
+	for _, d in ipairs(all) do
+		if d:GetAttribute("NebulaNoTheme") then table.insert(skip, d) end
+	end
+	local function skipped(d)
+		for _, r in ipairs(skip) do
+			if d == r or d:IsDescendantOf(r) then return true end
+		end
+		return false
+	end
+	local function sw(c) return map[c:ToHex():lower()] end
+	local hasColors = next(map) ~= nil
+	for _, d in ipairs(all) do
+		if #skip == 0 or not skipped(d) then
+			if hasColors then
+				if d:IsA("GuiObject") then
+					local m = sw(d.BackgroundColor3)
+					if m then d.BackgroundColor3 = m end
+					if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+						m = sw(d.TextColor3)
+						if m then d.TextColor3 = m end
+						if d:IsA("TextBox") then
+							m = sw(d.PlaceholderColor3)
+							if m then d.PlaceholderColor3 = m end
+						end
+					elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then
+						m = sw(d.ImageColor3)
+						if m then d.ImageColor3 = m end
+					elseif d:IsA("ScrollingFrame") then
+						m = sw(d.ScrollBarImageColor3)
+						if m then d.ScrollBarImageColor3 = m end
+					end
+				elseif d:IsA("UIStroke") then
+					local m = sw(d.Color)
+					if m then d.Color = m end
+				elseif d:IsA("UIGradient") then
+					local keys, changed = {}, false
+					for i, kp in ipairs(d.Color.Keypoints) do
+						local m = sw(kp.Value)
+						if m then changed = true end
+						keys[i] = ColorSequenceKeypoint.new(kp.Time, m or kp.Value)
+					end
+					if changed then d.Color = ColorSequence.new(keys) end
+				end
+			end
+			if (fontOld or titleOld) and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then
+				local ff = d.FontFace
+				if d:GetAttribute("NebulaTitle") then
+					if titleOld then d.FontFace = Font.new(F.TitleFamily, ff.Weight, ff.Style) end
+				elseif fontOld and ff.Family == fontOld then
+					d.FontFace = Font.new(F.Family, ff.Weight, ff.Style)
+				end
+			end
+			if round and d:IsA("UICorner") then
+				local r = d:GetAttribute("NebulaR")
+				if r then d.CornerRadius = UDim.new(0, math.floor(r * T.Roundness + 0.5)) end
+			end
+		end
+	end
+	self:_ApplyOpacity()
+	if fontOld or titleOld or round then
+		task.defer(function() if not self._destroyed then self:_RelayoutAll() end end)
+	end
+end
+
+function Window:_ApplyOpacity()
+	local a = 1 - (T.Opacity or 1)
+	if self.Main then self.Main.BackgroundTransparency = a end
+	if self.Sidebar then self.Sidebar.BackgroundTransparency = a * 0.6 end
+end
+
+-- the customize side panel: presets, colors, fonts and shape. Every window has it (palette button in the top bar)
+function Window:OpenCustomize()
+	local key = "NebulaCustomize"
+	if self._openPanel and self._openPanel.Key == key then return self:ClosePanel() end
+	self:OpenPanel({
+		Key = key,
+		Title = "Customize",
+		Build = function(c) self:_BuildCustomize(c) end,
+		OnState = function(on)
+			if self.ThemeBtn then
+				local st = self.ThemeBtn:FindFirstChildOfClass("UIStroke")
+				if st then st.Color = on and T.Accent or T.Border end
+			end
+		end,
+	})
+	if self._custSync then self._custSync() end
+end
+
+function Window:_BuildCustomize(c)
+	local w = self
+	c:Header("Presets")
+	local list = c:_NewRow(0)
+	list.AutomaticSize = Enum.AutomaticSize.Y
+	U.list(list, 6)
+	local pickers = {}
+	local fontDD, titleDD, roundS, opS
+
+	local function card(name, data, custom, order)
+		local selected = Th.Data.Preset == name
+		local b = U.button({ Parent = list, BackgroundColor3 = T.Surface, BackgroundTransparency = 0, Size = UDim2.new(1, 0, 0, 40), LayoutOrder = order })
+		U.corner(b, 9)
+		U.stroke(b, selected and T.Accent or T.Border, 0, selected and 1.5 or 1)
+		-- the swatches show the preset's own colors: never repainted by the current theme
+		local sw = U.new("Frame", { Parent = b, BackgroundTransparency = 1, Position = UDim2.new(0, 10, 0.5, -10), Size = UDim2.fromOffset(62, 20) })
+		sw:SetAttribute("NebulaNoTheme", true)
+		for i, k in ipairs({ "Surface", "Accent", "Accent2" }) do
+			local ok, col = pcall(Color3.fromHex, tostring(data[k] or "000000"))
+			local dot = U.new("Frame", { Parent = sw, BackgroundColor3 = ok and col or Color3.new(), Position = UDim2.fromOffset((i - 1) * 21, 0), Size = UDim2.fromOffset(20, 20) })
+			U.round(dot)
+			U.new("UIStroke", { Parent = dot, Color = Color3.new(1, 1, 1), Transparency = 0.85, Thickness = 1 })
+		end
+		local label = U.text({ Parent = b, Text = name, FontFace = selected and F.Bold or F.SemiBold, TextSize = 12, TextColor3 = selected and T.Text or T.Muted, Position = UDim2.fromOffset(82, 0), Size = UDim2.new(1, custom and -120 or -100, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+		if selected then U.icon("check", b, 12, T.Glow, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, custom and -40 or -12, 0.5, 0) }) end
+		U.hover(b, function() label.TextColor3 = T.Text end, function() label.TextColor3 = (Th.Data.Preset == name) and T.Text or T.Muted end)
+		U.onClick(b, function() Th.ApplyPreset(name) end)
+		if custom then
+			local del = U.button({ Parent = b, BackgroundColor3 = T.Danger, BackgroundTransparency = 0.85, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(24, 24), ZIndex = 2 })
+			U.corner(del, 6)
+			U.icon("close", del, 9, T.DangerText, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+			U.onClick(del, function()
+				w:Dialog({
+					Title = "Delete preset?",
+					Content = name,
+					Buttons = { { Name = "Cancel" }, { Name = "Delete", Primary = true, Callback = function()
+						Th.DeleteCustom(name)
+						if w._custSync then w._custSync() end
+					end } },
+				})
+			end)
+		end
+	end
+
+	local function rebuild()
+		for _, ch in ipairs(list:GetChildren()) do
+			if ch:IsA("GuiObject") then ch:Destroy() end
+		end
+		local n = 0
+		for _, name in ipairs(Th.Order) do
+			n += 1
+			card(name, Th.Presets[name], false, n)
+		end
+		local names = {}
+		for name in pairs(Th.Data.Custom) do table.insert(names, name) end
+		table.sort(names)
+		for _, name in ipairs(names) do
+			n += 1
+			card(name, Th.Data.Custom[name], true, n)
+		end
+	end
+
+	local nameIn = c:Input({ Name = "My preset", Placeholder = "name" })
+	c:Button({ Name = "Save current look as preset", Primary = true, Callback = function()
+		if Th.SaveCustom(nameIn:Get()) then
+			nameIn:Set("", true)
+			rebuild()
+			w:Notify({ Title = "Preset saved", Icon = "check" })
+		else
+			w:Notify({ Title = "Couldn't save", Content = "Type a new name (letters, numbers, - and _).", Icon = "info" })
+		end
+	end })
+
+	c:Header("Colors")
+	for _, p in ipairs({
+		{ "Accent", "Accent" }, { "Gradient", "Accent2" }, { "Background", "Surface" }, { "Sidebar", "Sidebar" },
+		{ "Sections", "Elevated" }, { "Borders", "Border" }, { "Text", "Text" }, { "Text on accent", "OnAccent" },
+	}) do
+		local k = p[2]
+		pickers[k] = c:Colorpicker({ Name = p[1], Default = T[k], Callback = function(col) Th.SetColor(k, col) end })
+	end
+
+	c:Header("Style")
+	fontDD = c:Dropdown({ Name = "Font", Options = Th.FontNames, Default = Th.FontName, Callback = function(v) if v then Th.SetFont(v, nil) end end })
+	titleDD = c:Dropdown({ Name = "Title font", Options = Th.FontNames, Default = Th.TitleName, Callback = function(v) if v then Th.SetFont(nil, v) end end })
+	roundS = c:Slider({ Name = "Roundness", Min = 0, Max = 3, Step = 0.05, Default = T.Roundness, Suffix = "x", ApplyOnRelease = true, Callback = function(v) Th.SetNumber("Roundness", v) end })
+	opS = c:Slider({ Name = "Window opacity", Min = 0.5, Max = 1, Step = 0.05, Default = T.Opacity or 1, ApplyOnRelease = true, Callback = function(v) Th.SetNumber("Opacity", v) end })
+	c:Button({ Name = "Reset to default", Callback = function() Th.ApplyPreset("Nebula") end })
+	c:Label({ Text = "Your look is shared by every hub that uses this interface.", Size = 11 })
+
+	-- after a preset or another window changes the theme, the controls follow it
+	local built
+	self._custSync = function()
+		if not list.Parent then self._custSync = nil return end
+		-- rebuild the preset cards only when the selection or the saved list changed
+		local sig = { tostring(Th.Data.Preset) }
+		for name in pairs(Th.Data.Custom) do table.insert(sig, name) end
+		table.sort(sig)
+		sig = table.concat(sig, "|")
+		if sig ~= built then
+			built = sig
+			rebuild()
+		end
+		-- the picker being dragged keeps its own hue (re-reading the color would make it jump)
+		for k, pk in pairs(pickers) do
+			if k ~= Th.LastEdit then pk:Set(T[k], true) end
+		end
+		fontDD:Set(Th.FontName, true)
+		titleDD:Set(Th.TitleName, true)
+		roundS:Set(T.Roundness, true)
+		opS:Set(T.Opacity or 1, true)
+	end
+	self._custSync()
 end
 
 return Nebula

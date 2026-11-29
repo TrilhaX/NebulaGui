@@ -38,6 +38,8 @@ local Window = Nebula:Window({
 	StartHidden = false,
 	CloseConfirm = true,
 	BlackHole = true,                  -- UI torn apart into / spat out of the floating button
+	Footer = "Anime Adventures | discord.gg/onehub", -- bottom bar text (default: Title | Subtitle); false hides the bar
+	Version = "1.0.0",                 -- shown on the right of the bottom bar
 	CustomCursor = true,               -- while open: cursor above every game GUI (if the game hid it) + mouse unlocked
 })
 ```
@@ -81,6 +83,9 @@ local Window = Nebula:Window({
 ```lua
 local Tab = Window:Tab({ Name = "Auto Farm" })
 local Section = Tab:Section({ Name = "Farm", Description = "Optional subtitle", Side = "Left" }) -- "Left" | "Right"
+-- Icon: a drawn icon name ("gear", "eye", "globe", "search", "info", "palette"…) or an asset id
+-- sections collapse by clicking the header; Open = false starts closed, Collapsible = false disables it
+local Match = Tab:Section({ Name = "Match", Icon = "rbxassetid://…", Open = true })
 ```
 
 ### Elements
@@ -157,6 +162,21 @@ list:Add({ Text = "Carrot (Ultra)#1", Description = "Opens the match", Removable
 
 `src.lua` runs in `--!nonstrict` and exports option types for every constructor (`WindowOptions`, `ToggleOptions`, `SliderOptions`, `DropdownOptions`…), so Studio's type checker flags misspelled or wrong-typed options inside the library. Scripts that load it with `loadstring` don't receive these types — that's a Luau limitation, not a missing feature.
 
+## Customize (every hub)
+
+The palette button in the top bar opens the **Customize** panel (also `Window:OpenCustomize()` and the
+"Customize interface" button in `SettingsSection`). Nothing to add in the scripts — every window has it.
+
+- Presets: Nebula, Crimson Gold, Midnight, Emerald, Sakura, Sunset, Mono, plus the player's own
+  ("Save current look as preset", deletable).
+- Colors: accent, gradient, background, sidebar, sections, borders, text, text on accent
+  (lighter/darker companions are derived automatically).
+- Font and title font, roundness, window opacity, reset.
+
+The look is saved in `NebulaGui/theme.json` and shared by every script that uses NebulaGui; it is
+repainted live (colors are swapped by value). When the player has saved a look, it wins over the
+script's `Theme` option. `Nebula.Customize` exposes the engine (`ApplyPreset`, `SetColor`, `Presets`…).
+
 ## Theme
 
 | Token | Hex |
@@ -166,6 +186,7 @@ list:Add({ Text = "Carrot (Ultra)#1", Description = "Opens the match", Removable
 | Elevated | `#181225` |
 | Border | `#2A2140` |
 | Accent (violet) | `#8B5CF6` |
+| Accent2 (gradient) | `#D946EF` |
 | Glow (lilac) | `#C4B5FD` |
 | Text | `#EEEAF8` |
 | Muted | `#A49CBA` |
