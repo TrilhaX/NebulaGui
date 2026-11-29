@@ -19,7 +19,12 @@ local Svc = setmetatable({}, {
 	end,
 })
 
-local Nebula = { Version = "0.1.0", Windows = {} }
+local Nebula = {
+	-- OneHub thumbnail: downloaded from the repo and cached; the Roblox asset stays as fallback
+	DefaultLogo = "rbxassetid://100199291949935",
+	LogoUrl = "https://raw.githubusercontent.com/TrilhaX/NebulaGui/main/assets/onehub.png",
+	LogoFile = "onehub_v2.png", -- change the name when the image changes, so the old cache isn't reused
+	Version = "0.1.0", Windows = {} }
 
 -- image icons (Creator Store assets, loaded through rbxthumb so decal ids work too).
 -- any kind not listed here is drawn with frames. Override with Nebula:Window({ Icons = { gear = "rbxassetid://..." } })
@@ -361,6 +366,22 @@ do
 			return nil
 		end
 		return game:HttpGet(url)
+	end
+
+	-- image from a URL, cached on disk and shown through getcustomasset; nil when the executor can't
+	function U.remoteImage(url, file)
+		local gca = getcustomasset or getsynasset
+		if type(gca) ~= "function" or not FS.ok() then return nil end
+		local path = "NebulaGui/assets/" .. file
+		local ok, exists = pcall(isfile, path)
+		if not (ok and exists) then
+			local got, body = pcall(U.httpGet, url)
+			if not got or type(body) ~= "string" or body:sub(1, 4) ~= "\137PNG" then return nil end
+			FS.mkdir("NebulaGui/assets")
+			if not FS.write(path, body) then return nil end
+		end
+		local loaded, id = pcall(gca, path)
+		return (loaded and type(id) == "string" and id ~= "") and id or nil
 	end
 
 	function U.guiParent(gui)
@@ -902,7 +923,7 @@ function Nebula:Window(o: WindowOptions?)
 	if o.Logo == false then
 		self.Logo = nil
 	else
-		self.Logo = o.Logo or "rbxassetid://100199291949935" -- OneHub logo
+		self.Logo = o.Logo or Nebula.DefaultLogo
 	end
 	self.Subtitle = o.Subtitle or ""
 	-- start size depends on the device; it is not restored from the last session on purpose
@@ -951,6 +972,17 @@ function Nebula:Window(o: WindowOptions?)
 	self:_BuildSidebar(o)
 	self:_BuildHeader()
 	self:_BuildFloat(o)
+	if o.Logo == nil then
+		-- swap the fallback logo for the OneHub thumbnail once it is on disk
+		task.defer(function()
+			local img = U.remoteImage(Nebula.LogoUrl, Nebula.LogoFile)
+			if not img or self._destroyed then return end
+			self.Logo = img
+			for _, l in ipairs(self._logoImages or {}) do
+				if l.Parent and l:IsA("ImageLabel") then l.Image = img end
+			end
+		end)
+	end
 	self:_BuildNotifications()
 	self:_BuildCursor()
 
@@ -1161,7 +1193,8 @@ function Window:_BuildSidebar(o)
 
 	-- brand
 	local brand = U.new("Frame", { Parent = side, BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 16), Size = UDim2.new(1, -32, 0, 34) })
-	U.brandLogo(brand, 30, self.Logo, { Position = UDim2.fromOffset(0, 2) })
+	self._logoImages = self._logoImages or {}
+	table.insert(self._logoImages, U.brandLogo(brand, 30, self.Logo, { Position = UDim2.fromOffset(0, 2) }))
 	self.TitleLabel = U.text({ Parent = brand, Text = self.Title, FontFace = F.Bold, TextSize = 15, Position = UDim2.fromOffset(40, 1), Size = UDim2.new(1, -40, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd })
 	self.SubtitleLabel = U.text({ Parent = brand, Text = self.Subtitle, TextSize = 11, TextColor3 = T.Muted, Position = UDim2.fromOffset(40, 19), Size = UDim2.new(1, -40, 0, 14), TextTruncate = Enum.TextTruncate.AtEnd })
 
@@ -1416,7 +1449,8 @@ function Window:_BuildFloat(o)
 	})
 	U.corner(fb, 16)
 	U.stroke(fb, T.Accent, 0.35, 1.5)
-	U.brandLogo(fb, size - 12, self.Logo, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	self._logoImages = self._logoImages or {}
+	table.insert(self._logoImages, U.brandLogo(fb, size - 12, self.Logo, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) }))
 	if o.FloatImage then
 		U.new("ImageLabel", { Parent = fb, BackgroundTransparency = 1, Image = o.FloatImage, Size = UDim2.fromScale(1, 1) })
 	end
@@ -2565,9 +2599,11 @@ function Window:_ClosePopup()
 end
 
 function Window:_PopupRow(parent, text, selected, onClick)
-	local b = U.button({ Parent = parent, BackgroundColor3 = T.Accent, BackgroundTransparency = selected and 0.82 or 1, Size = UDim2.new(1, 0, 0, 30) })
+	-- long options wrap to more lines (the row grows) instead of being cut on narrow screens
+	local b = U.button({ Parent = parent, BackgroundColor3 = T.Accent, BackgroundTransparency = selected and 0.82 or 1, Size = UDim2.new(1, 0, 0, 30), AutomaticSize = Enum.AutomaticSize.Y })
 	U.corner(b, 6)
-	U.text({ Parent = b, Text = text, TextSize = 12, TextColor3 = selected and T.Text or T.Muted, FontFace = selected and F.SemiBold or F.Medium, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -36, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	local l = U.text({ Parent = b, Text = text, TextSize = 12, TextColor3 = selected and T.Text or T.Muted, FontFace = selected and F.SemiBold or F.Medium, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -36, 0, 30), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true })
+	U.pad(l, 7, 0, 7, 0)
 	if selected then U.icon("check", b, 12, T.Glow, { Position = UDim2.new(1, -22, 0.5, -6) }) end
 	U.hover(b, function()
 		if not selected then b.BackgroundTransparency = 0.92 end
@@ -3392,7 +3428,7 @@ function Container:Dropdown(o: DropdownOptions)
 	local btn = U.button({ Parent = ctrl, BackgroundColor3 = T.Background, BackgroundTransparency = 0, Size = UDim2.fromScale(1, 1) })
 	U.corner(btn, 8)
 	local st = U.stroke(btn, T.Border)
-	local txt = U.text({ Parent = btn, FontFace = F.SemiBold, TextSize = 12, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -34, 1, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+	local txt = U.text({ Parent = btn, FontFace = F.SemiBold, TextSize = 12, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -34, 1, 0), TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd })
 	U.icon("down", btn, 12, T.Muted, { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0) })
 	U.hover(btn, function() st.Color = T.BorderHi end, function() st.Color = T.Border end)
 
@@ -5160,7 +5196,9 @@ function Container:ReorderList(o: ReorderListOptions)
 			U.corner(r.badge, 6)
 			r.num = U.text({ Parent = r.badge, FontFace = F.Bold, TextSize = 11, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center })
 		end
-		r.label = U.text({ Parent = fr, FontFace = F.SemiBold, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
+		-- without a description the name can use 2 lines (rows are 40-44 px), so long names stay readable on mobile
+		local oneLine = isRich(value) and value.Description
+		r.label = U.text({ Parent = fr, FontFace = F.SemiBold, TextSize = 12, TextWrapped = not oneLine, LineHeight = 0.95, TextTruncate = Enum.TextTruncate.AtEnd })
 		if isRich(value) and value.Description then
 			r.desc = U.text({ Parent = fr, Text = tostring(value.Description), TextSize = 10, TextColor3 = T.Muted, TextTruncate = Enum.TextTruncate.AtEnd })
 		end
