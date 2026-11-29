@@ -72,6 +72,7 @@ do
 	T.OnAccent = hex("FDFCFF") -- text drawn on top of the accent gradient
 	T.White = Color3.new(1, 1, 1)
 	T.Opacity = 1 -- window background opacity (customizable)
+	T.TextScale = 1 -- multiplies every text size (customizable)
 	T.Roundness = 1.65 -- multiplies every corner radius (1 = original, higher = rounder)
 
 	local fam = "rbxasset://fonts/families/Montserrat.json"
@@ -241,12 +242,28 @@ end
 -- Utilities
 ---------------------------------------------------------------------------
 do
+	-- one type scale for the whole UI: 10/12 are folded into 11/13 so every row reads the same,
+	-- then the size is adjusted for the chosen font and the player's text size setting
+	local SIZE_STEP = { [10] = 11, [12] = 13 }
+	function U.textSize(base, title)
+		base = SIZE_STEP[base] or base
+		local f = (title and Th.TitleFactor or Th.BodyFactor) or 1
+		return math.max(8, math.floor(base * f * (T.TextScale or 1) + 0.5))
+	end
+	-- re-applies the scale to a text object (after a font / text size change)
+	function U.applySize(o)
+		local base = o:GetAttribute("NebulaTS")
+		if base then o.TextSize = U.textSize(base, o:GetAttribute("NebulaTitle") == true) end
+	end
+
 	function U.new(class, props)
 		local o = Instance.new(class)
 		local parent
+		local ts = props and props.TextSize
 		for k, v in pairs(props or {}) do
-			if k == "Parent" then parent = v else o[k] = v end
+			if k == "Parent" then parent = v elseif k == "TextSize" then o.TextSize = U.textSize(v, false) else o[k] = v end
 		end
+		if ts then o:SetAttribute("NebulaTS", ts) end
 		if o:IsA("GuiObject") and (props == nil or props.BorderSizePixel == nil) then
 			o.BorderSizePixel = 0
 		end
@@ -328,8 +345,12 @@ do
 		local key = size .. "|" .. width .. "|" .. text
 		local hit = measureCache[key]
 		if hit then return hit end
-		local ok, v = pcall(Svc.TextService.GetTextSize, Svc.TextService, text, size, F.Measure, Vector2.new(width, 1e4))
-		v = ok and v or Vector2.new(#text * size * 0.55, size + 3)
+		-- measured at the size the label really uses; Th.MeasureRatio corrects the difference between
+		-- the Enum font TextService can measure and the real FontFace (computed once per font)
+		local eff = U.textSize(size, false)
+		local r = Th.MeasureRatio or 1
+		local ok, v = pcall(Svc.TextService.GetTextSize, Svc.TextService, text, eff, F.Measure, Vector2.new(width / r, 1e4))
+		v = ok and Vector2.new(v.X * r, v.Y) or Vector2.new(#text * eff * 0.55, eff + 3)
 		measureCount += 1
 		if measureCount > 3000 then -- bounded: drop everything rather than grow forever
 			measureCache, measureCount = {}, 0
@@ -341,7 +362,7 @@ do
 	-- height of wrapped text; measured a bit narrower because labels use heavier weights
 	function U.measureH(text, size, width)
 		if text == nil or text == "" then return 0 end
-		return math.ceil(U.measure(text, size, math.max(width * 0.93, 10)).Y)
+		return math.ceil(U.measure(text, size, math.max(width * 0.97, 10)).Y)
 	end
 
 	function U.safe(fn, ...)
@@ -1236,6 +1257,7 @@ function Window:_BuildSidebar(o)
 	table.insert(self._logoImages, U.brandLogo(brand, 30, self.Logo, { Position = UDim2.fromOffset(0, 2) }))
 	self.TitleLabel = U.text({ Parent = brand, Text = self.Title, FontFace = F.Title, TextSize = 15, Position = UDim2.fromOffset(40, 1), Size = UDim2.new(1, -40, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd })
 	self.TitleLabel:SetAttribute("NebulaTitle", true)
+	U.applySize(self.TitleLabel)
 	self.SubtitleLabel = U.text({ Parent = brand, Text = self.Subtitle, TextSize = 11, TextColor3 = T.Muted, Position = UDim2.fromOffset(40, 19), Size = UDim2.new(1, -40, 0, 14), TextTruncate = Enum.TextTruncate.AtEnd })
 
 	local profileH = o.HideProfile and 0 or 62
@@ -1346,6 +1368,7 @@ function Window:_BuildHeader()
 
 	self.TabTitle = U.text({ Parent = header, FontFace = F.Title, TextSize = 20, TextTruncate = Enum.TextTruncate.AtEnd })
 	self.TabTitle:SetAttribute("NebulaTitle", true)
+	U.applySize(self.TabTitle)
 
 	-- drag the window by the header
 	local base
@@ -1768,6 +1791,12 @@ function Window:_LayoutHeader()
 		self.SearchHit.Visible = false
 		self.SearchIcon.Position = UDim2.new(0, 10, 0.5, -7)
 		right -= sw + 10
+	end
+	-- the page title shrinks on narrow windows instead of being cut
+	local tbase = compact and 17 or 20
+	if self.TabTitle:GetAttribute("NebulaTS") ~= tbase then
+		self.TabTitle:SetAttribute("NebulaTS", tbase)
+		U.applySize(self.TabTitle)
 	end
 	self.TabTitle.Position = UDim2.fromOffset(x, 0)
 	self.TabTitle.Size = UDim2.fromOffset(math.max(0, right - x), HEADER_H)
@@ -3441,7 +3470,7 @@ function Container:Slider(o: SliderOptions)
 		if not widest then
 			widest = 0
 			for _, n in ipairs(cont._sliderNames) do
-				if n.Parent then widest = math.max(widest, U.measure(n.Text, 13).X * 1.07) end
+				if n.Parent then widest = math.max(widest, U.measure(n.Text, 13).X * 1.03) end
 			end
 			cont._sliderWidest = widest
 		end
@@ -4812,6 +4841,7 @@ function Container:Header(arg: string | HeaderOptions)
 	local row = self:_NewRow(first and 22 or 32)
 	local l = U.text({ Parent = row, Name = "Title", FontFace = F.Title, TextSize = 16, TextColor3 = T.Text, TextYAlignment = Enum.TextYAlignment.Bottom, Size = UDim2.new(1, -14, 1, 0), Position = UDim2.fromOffset(14, 0), TextTruncate = Enum.TextTruncate.AtEnd })
 	l:SetAttribute("NebulaTitle", true)
+	U.applySize(l)
 	local mark = U.new("Frame", { Parent = row, BackgroundColor3 = T.Accent, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, -3), Size = UDim2.fromOffset(4, 14) })
 	U.round(mark)
 	Tr.Register(l, o.Name or o.Text or "")
@@ -5503,21 +5533,23 @@ do
 		"Background", "Surface", "Sidebar", "Elevated", "Elevated2", "Border", "BorderHi",
 		"Accent", "Accent2", "Glow", "Text", "Muted", "Faint", "Danger", "DangerText", "OnAccent",
 	}
-	-- { shown name, font family file, Enum.Font name used to measure text }
+	-- { shown name, font family file, Enum.Font name used to measure text, size factor }
+	-- size factor: evens out fonts with a smaller/bigger x-height so 13 looks like 13 in every font
+	-- (eyeballed approximations, not measured metrics)
 	Th.Fonts = {
-		{ "Montserrat", "Montserrat", "Montserrat" },
-		{ "Gotham", "GothamSSm", "Gotham" },
-		{ "Builder Sans", "BuilderSans", "BuilderSans" },
-		{ "Ubuntu", "Ubuntu", "Ubuntu" },
-		{ "Nunito", "Nunito", "Nunito" },
-		{ "Source Sans", "SourceSansPro", "SourceSans" },
-		{ "Roboto", "Roboto", "Roboto" },
-		{ "Titillium", "TitilliumWeb", "TitilliumWeb" },
-		{ "Josefin Sans", "JosefinSans", "JosefinSans" },
-		{ "Oswald", "Oswald", "Oswald" },
-		{ "Merriweather", "Merriweather", "Merriweather" },
-		{ "Fredoka", "FredokaOne", "FredokaOne" },
-		{ "Michroma", "Michroma", "Michroma" },
+		{ "Montserrat", "Montserrat", "Montserrat", 1.0 },
+		{ "Gotham", "GothamSSm", "Gotham", 1.0 },
+		{ "Builder Sans", "BuilderSans", "BuilderSans", 1.02 },
+		{ "Ubuntu", "Ubuntu", "Ubuntu", 1.0 },
+		{ "Nunito", "Nunito", "Nunito", 1.04 },
+		{ "Source Sans", "SourceSansPro", "SourceSans", 1.1 },
+		{ "Roboto", "Roboto", "Roboto", 1.0 },
+		{ "Titillium", "TitilliumWeb", "TitilliumWeb", 1.06 },
+		{ "Josefin Sans", "JosefinSans", "JosefinSans", 1.1 },
+		{ "Oswald", "Oswald", "Oswald", 1.0 },
+		{ "Merriweather", "Merriweather", "Merriweather", 0.94 },
+		{ "Fredoka", "FredokaOne", "FredokaOne", 1.0 },
+		{ "Michroma", "Michroma", "Michroma", 0.86 },
 	}
 	Th.FontNames = {}
 	for _, f in ipairs(Th.Fonts) do table.insert(Th.FontNames, f[1]) end
@@ -5589,7 +5621,43 @@ do
 		F.Title = Font.new(tfam, Enum.FontWeight.Bold)
 		local ok, enum = pcall(function() return Enum.Font[fontInfo(body)[3]] end)
 		F.Measure = ok and enum or Enum.Font.Gotham
+		Th.BodyFactor, Th.TitleFactor = fontInfo(body)[4] or 1, fontInfo(title)[4] or 1
+		Th.MeasureRatio = Th.Ratios and Th.Ratios[body] or 1
 		if U.measureReset then U.measureReset() end
+		if Th.Calibrate then Th.Calibrate(body) end
+	end
+
+	-- width of the real FontFace (SemiBold, what row names use) vs the Enum font that the
+	-- synchronous TextService:GetTextSize can measure; runs in the background once per font
+	Th.Ratios = {}
+	function Th.Calibrate(name)
+		if Th.Ratios[name] or Th._calibrating == name then return end
+		Th._calibrating = name
+		task.spawn(function()
+			local sample = "The quick brown fox jumps over the lazy dog 0123456789"
+			local ratio
+			pcall(function()
+				local params = Instance.new("GetTextBoundsParams")
+				params.Text = sample
+				params.Font = Font.new(family(name), Enum.FontWeight.SemiBold)
+				params.Size = 100
+				params.Width = 1e5
+				local real = Svc.TextService:GetTextBoundsAsync(params)
+				local enumOk, enum = pcall(function() return Enum.Font[fontInfo(name)[3]] end)
+				local base = Svc.TextService:GetTextSize(sample, 100, enumOk and enum or Enum.Font.Gotham, Vector2.new(1e5, 1e4))
+				if real.X > 0 and base.X > 0 then ratio = math.clamp(real.X / base.X, 0.7, 1.5) end
+			end)
+			if Th._calibrating == name then Th._calibrating = nil end
+			if not ratio then return end
+			Th.Ratios[name] = ratio
+			if Th.FontName == name and math.abs((Th.MeasureRatio or 1) - ratio) > 0.01 then
+				Th.MeasureRatio = ratio
+				U.measureReset()
+				for _, w in ipairs(Nebula.Windows) do
+					task.defer(function() if not w._destroyed then w:_RelayoutAll() end end)
+				end
+			end
+		end)
 	end
 	Th.SetFonts("Montserrat", "Montserrat")
 
@@ -5600,7 +5668,7 @@ do
 		local s = {}
 		for _, k in ipairs(Th.Keys) do s[k] = hex(T[k]) end
 		s.Font, s.TitleFont = Th.FontName, Th.TitleName
-		s.Roundness, s.Opacity = T.Roundness, T.Opacity or 1
+		s.Roundness, s.Opacity, s.TextScale = T.Roundness, T.Opacity or 1, T.TextScale or 1
 		return s
 	end
 
@@ -5615,6 +5683,7 @@ do
 		if type(d.Font) == "string" then Th.SetFonts(d.Font, d.TitleFont) end
 		if tonumber(d.Roundness) then T.Roundness = math.clamp(tonumber(d.Roundness), 0, 3) end
 		if tonumber(d.Opacity) then T.Opacity = math.clamp(tonumber(d.Opacity), 0.5, 1) end
+		if tonumber(d.TextScale) then T.TextScale = math.clamp(tonumber(d.TextScale), 0.8, 1.4) end
 	end
 
 	-- two keys with the same color could never be told apart again: nudge the new one by 1
@@ -5666,8 +5735,9 @@ do
 		local fontOld = old.Font ~= now.Font and family(old.Font) or nil
 		local titleOld = old.TitleFont ~= now.TitleFont and family(old.TitleFont) or nil
 		local round = old.Roundness ~= now.Roundness
+		local resize = fontOld ~= nil or titleOld ~= nil or old.TextScale ~= now.TextScale
 		for _, w in ipairs(Nebula.Windows) do
-			pcall(w._Retheme, w, map, fontOld, titleOld, round)
+			pcall(w._Retheme, w, map, fontOld, titleOld, round, resize)
 		end
 		return now
 	end
@@ -5759,7 +5829,7 @@ Nebula.Customize = Th
 
 -- repaints this window after a theme change: colors are swapped by value, so nothing
 -- has to remember which theme key it was built with
-function Window:_Retheme(map, fontOld, titleOld, round)
+function Window:_Retheme(map, fontOld, titleOld, round, resize)
 	if self._destroyed or not self.Gui then return end
 	local skip = {}
 	local all = self.Gui:GetDescendants()
@@ -5815,6 +5885,9 @@ function Window:_Retheme(map, fontOld, titleOld, round)
 					d.FontFace = Font.new(F.Family, ff.Weight, ff.Style)
 				end
 			end
+			if resize and (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) then
+				U.applySize(d)
+			end
 			if round and d:IsA("UICorner") then
 				local r = d:GetAttribute("NebulaR")
 				if r then d.CornerRadius = UDim.new(0, math.floor(r * T.Roundness + 0.5)) end
@@ -5822,7 +5895,7 @@ function Window:_Retheme(map, fontOld, titleOld, round)
 		end
 	end
 	self:_ApplyOpacity()
-	if fontOld or titleOld or round then
+	if fontOld or titleOld or round or resize then
 		task.defer(function() if not self._destroyed then self:_RelayoutAll() end end)
 	end
 end
@@ -5937,6 +6010,7 @@ function Window:_BuildCustomize(c)
 	fontDD = c:Dropdown({ Name = "Font", Options = Th.FontNames, Default = Th.FontName, Callback = function(v) if v then Th.SetFont(v, nil) end end })
 	titleDD = c:Dropdown({ Name = "Title font", Options = Th.FontNames, Default = Th.TitleName, Callback = function(v) if v then Th.SetFont(nil, v) end end })
 	roundS = c:Slider({ Name = "Roundness", Min = 0, Max = 3, Step = 0.05, Default = T.Roundness, Suffix = "x", ApplyOnRelease = true, Callback = function(v) Th.SetNumber("Roundness", v) end })
+	local textS = c:Slider({ Name = "Text size", Min = 0.8, Max = 1.4, Step = 0.05, Default = T.TextScale or 1, Suffix = "x", ApplyOnRelease = true, Callback = function(v) Th.SetNumber("TextScale", v) end })
 	opS = c:Slider({ Name = "Window opacity", Min = 0.5, Max = 1, Step = 0.05, Default = T.Opacity or 1, ApplyOnRelease = true, Callback = function(v) Th.SetNumber("Opacity", v) end })
 	c:Button({ Name = "Reset to default", Callback = function() Th.ApplyPreset("Nebula") end })
 	c:Label({ Text = "Your look is shared by every hub that uses this interface.", Size = 11 })
@@ -5962,6 +6036,7 @@ function Window:_BuildCustomize(c)
 		titleDD:Set(Th.TitleName, true)
 		roundS:Set(T.Roundness, true)
 		opS:Set(T.Opacity or 1, true)
+		textS:Set(T.TextScale or 1, true)
 	end
 	self._custSync()
 end
