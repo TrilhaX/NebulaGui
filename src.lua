@@ -142,7 +142,19 @@ export type DropdownOptions = RowOptions & {
 	Options: { any }?, Default: any, Multi: boolean?, Placeholder: string?, Width: number?,
 	Search: boolean?, Callback: Callback<any>,
 }
-export type ButtonOptions = { Name: string?, Primary: boolean?, Flag: string?, Callback: (() -> ())? }
+export type ButtonOptions = { Name: string?, Primary: boolean?, Danger: boolean?, Flag: string?, Callback: (() -> ())? }
+export type TileItem = any -- plain value or { Text, Image?, Value?, Color?, Badge? }
+export type TileGridOptions = {
+	Items: { TileItem }?, Default: any, Multi: boolean?, Deselect: boolean?, TileSize: number?, Columns: number?,
+	ShowText: boolean?, EmptyText: (string | boolean)?, Flag: string?, Callback: ((value: any, item: TileItem?) -> ())?,
+}
+export type ButtonRowOptions = { Buttons: { { Name: string?, Primary: boolean?, Danger: boolean?, Callback: (() -> ())? } }?, MinWidth: number?, Flag: string? }
+export type WorkspaceOptions = {
+	Title: string?, Description: string?, Hint: string?, BackText: string?, ToolbarLabel: string?,
+	SideTitle: string?, MainTitle: string?, InspectorTitle: string?,
+	Size: Vector2?, SideWidth: number?, InspectorWidth: number?, CloseOnBackdrop: boolean?, OnClose: (() -> ())?,
+}
+export type WorkspaceToolOptions = { Name: string?, Icon: string?, Danger: boolean?, Callback: ((tool: any) -> ())? }
 export type StepperOptions = RowOptions & { Min: number?, Max: number?, Step: number?, Default: number?, Callback: Callback<number> }
 export type SegmentedOptions = RowOptions & { Options: { any }?, Default: any, Width: number?, Callback: Callback<any> }
 export type KeybindOptions = RowOptions & { Default: (EnumItem | string)?, Callback: (() -> ())?, Changed: Callback<EnumItem?> }
@@ -499,6 +511,7 @@ do
 	builders.menu = function(h, c)
 		bar(h, c, 0.9, 2, 0.5, 0.22); bar(h, c, 0.9, 2, 0.5, 0.5); bar(h, c, 0.9, 2, 0.5, 0.78)
 	end
+	builders.back = function(h, c) bar(h, c, 0.5, 2, 0.475, 0.325, -45); bar(h, c, 0.5, 2, 0.475, 0.675, 45) end
 	builders.down = function(h, c) bar(h, c, 0.5, 2, 0.325, 0.525, 45); bar(h, c, 0.5, 2, 0.675, 0.525, -45) end
 	builders.up = function(h, c) bar(h, c, 0.5, 2, 0.325, 0.475, -45); bar(h, c, 0.5, 2, 0.675, 0.475, 45) end
 	builders.check = function(h, c) bar(h, c, 0.36, 2, 0.28, 0.6, 45); bar(h, c, 0.66, 2, 0.6, 0.48, -45) end
@@ -1848,6 +1861,7 @@ function Window:SetVisible(v, instant)
 	if self.Visible == v and self.Holder.Visible == v then return end
 	self.Visible = v
 	self:_ClosePopup()
+	for _, ws in ipairs(self._workspaces or {}) do ws:_SyncVisible() end
 	-- with the floating button on screen, the window is sucked into / spat out of the black hole
 	local hole = self.Float and self.Float.Visible and self.Float.Parent and self.BlackHole ~= false
 	if not instant and hole then
@@ -2682,9 +2696,16 @@ end
 ---------------------------------------------------------------------------
 -- Popups (dropdowns, language picker)
 ---------------------------------------------------------------------------
+-- where popups/dialogs go: above an open Workspace pop-up, otherwise the window overlay
+function Window:_PopupLayer()
+	local ws = self._activeWorkspace
+	if ws and ws.IsOpen and ws.Layer.Visible then return ws.Overlay end
+	return self.Overlay
+end
+
 function Window:_OpenPopup(anchor, width, height)
 	self:_ClosePopup()
-	local ov = self.Overlay
+	local ov = self:_PopupLayer()
 	local catcher = U.button({ Parent = ov, Size = UDim2.fromScale(1, 1), ZIndex = 1 })
 	local pop = U.new("CanvasGroup", { Parent = ov, BackgroundColor3 = T.Surface, ZIndex = 2, Active = true })
 	U.corner(pop, 10)
@@ -2910,7 +2931,7 @@ function Window:Dialog(o: DialogOptions?)
 	if self._destroyed then return { Close = function() end } end
 	self:_ClosePopup()
 	if not self.Visible then self:SetVisible(true) end
-	local scrim = U.button({ Parent = self.Overlay, BackgroundColor3 = T.Background, BackgroundTransparency = 0.3, Size = UDim2.fromScale(1, 1), ZIndex = 5 })
+	local scrim = U.button({ Parent = self:_PopupLayer(), BackgroundColor3 = T.Background, BackgroundTransparency = 0.3, Size = UDim2.fromScale(1, 1), ZIndex = 5 })
 	U.corner(scrim, 14)
 	local card = U.new("Frame", {
 		Parent = scrim,
@@ -3780,14 +3801,15 @@ end
 function Container:Button(o: ButtonOptions)
 	local row = self:_NewRow(o.Primary and 38 or 34)
 	local primary = o.Primary == true
+	local danger = o.Danger == true and not primary
 	local b = U.button({
 		Parent = row,
-		BackgroundColor3 = primary and T.White or T.Accent,
-		BackgroundTransparency = primary and 0 or 0.82,
+		BackgroundColor3 = primary and T.White or (danger and T.Danger or T.Accent),
+		BackgroundTransparency = primary and 0 or (danger and 0.86 or 0.82),
 		Size = UDim2.fromScale(1, 1),
 		FontFace = primary and F.Bold or F.SemiBold,
 		TextSize = primary and 13 or 12,
-		TextColor3 = primary and T.OnAccent or T.Text,
+		TextColor3 = primary and T.OnAccent or (danger and T.DangerText or T.Text),
 	})
 	U.corner(b, 9)
 	-- a UIGradient also tints its object's own text, so on the gradient button the text lives in a child label
@@ -3796,10 +3818,10 @@ function Container:Button(o: ButtonOptions)
 		U.new("UIGradient", { Parent = b, Color = ColorSequence.new(T.Accent, T.Accent2) })
 		label = U.text({ Parent = b, FontFace = F.Bold, TextSize = 13, TextColor3 = T.OnAccent, Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
 	end
-	U.stroke(b, primary and T.Glow or T.Accent, primary and 0.6 or 0.2)
+	U.stroke(b, primary and T.Glow or (danger and T.Danger or T.Accent), primary and 0.6 or (danger and 0.5 or 0.2))
 	Tr.Register(label, o.Name or "Button")
 	local scale = U.new("UIScale", { Parent = b })
-	local idle = primary and 0 or 0.82
+	local idle = primary and 0 or (danger and 0.86 or 0.82)
 	U.hover(b, function()
 		U.tween(b, 0.12, { BackgroundTransparency = primary and 0.12 or 0.7 })
 	end, function()
@@ -4089,6 +4111,9 @@ function Window:SetScale(scale)
 	self:_SaveSettings()
 	self.Scale.Scale = self.UserScale
 	self:_Layout()
+	for _, ws in ipairs(self._workspaces or {}) do
+		if ws.IsOpen then ws:_Layout() end
+	end
 	task.defer(function() self:_RelayoutAll() end)
 end
 function Window:GetScale() return self.UserScale end
@@ -5503,6 +5528,590 @@ function Container:ReorderList(o: ReorderListOptions)
 end
 
 ---------------------------------------------------------------------------
+-- Generic building blocks: TileGrid, ButtonRow, Container:Clear
+---------------------------------------------------------------------------
+-- removes every element of a container (rebuild an inspector, refresh a list…)
+function Container:Clear()
+	for _, ch in ipairs(self.Body:GetChildren()) do
+		if ch:IsA("GuiObject") then ch:Destroy() end
+	end
+	self._n = 0
+	self._sliderNames, self._sliderWidest = nil, nil
+end
+
+-- grid of picture tiles (units, items, maps…); one or many selected
+-- Items: plain values or { Text, Image?, Value?, Color? (ring), Badge? (corner tag) }
+function Container:TileGrid(o: TileGridOptions)
+	local w = self.Window
+	local row = self:_NewRow(0)
+	local e = element(row, o)
+	e.Multi = o.Multi == true
+	e.Value = e.Multi and {} or nil
+	local tiles = {}
+	local GAP = 8
+	local MIN = o.TileSize or 92
+	local LABEL = o.ShowText == false and 0 or 22
+	local empty = U.text({ Parent = row, TextSize = 12, TextColor3 = T.Faint, Size = UDim2.new(1, 0, 0, 34), TextXAlignment = Enum.TextXAlignment.Center, Visible = false })
+	Tr.Register(empty, o.EmptyText or "Nothing here yet")
+
+	local function info(it) return type(it) == "table" and it or { Text = tostring(it) } end
+	local function keyOf(it)
+		if type(it) ~= "table" then return it end
+		if it.Value ~= nil then return it.Value end
+		return it.Text
+	end
+	local function isOn(k)
+		if e.Multi then return e.Value[k] == true end
+		return e.Value == k
+	end
+	local function color(c)
+		if typeof(c) == "Color3" then return c end
+		if type(c) == "string" then
+			local ok, v = pcall(Color3.fromHex, c)
+			if ok then return v end
+		end
+		return nil
+	end
+	local function paint(t)
+		local on = isOn(t.key)
+		t.stroke.Color = on and T.Accent or T.Border
+		t.stroke.Thickness = on and 2 or 1
+		t.frame.BackgroundColor3 = on and T.Elevated2 or T.Surface
+		t.label.TextColor3 = on and T.Text or T.Muted
+		t.check.Visible = on
+	end
+	local function paintAll() for _, t in ipairs(tiles) do paint(t) end end
+
+	local layout
+	local function build(items)
+		for _, t in ipairs(tiles) do t.frame:Destroy() end
+		tiles = {}
+		for i, it in ipairs(items) do
+			local d = info(it)
+			local fr = U.button({ Parent = row, BackgroundColor3 = T.Surface, BackgroundTransparency = 0, LayoutOrder = i })
+			U.corner(fr, 10)
+			local t = { frame = fr, item = it, key = keyOf(it), stroke = U.stroke(fr, T.Border) }
+			local pic = U.new("Frame", { Parent = fr, BackgroundColor3 = T.Background, Position = UDim2.fromOffset(6, 6), Size = UDim2.new(1, -12, 1, -12 - LABEL) })
+			U.corner(pic, 8)
+			local ring = color(d.Color)
+			if ring then
+				-- rarity / category ring keeps its own color under any theme
+				pic:SetAttribute("NebulaNoTheme", true)
+				U.new("UIStroke", { Parent = pic, Color = ring, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+			end
+			if d.Image then
+				U.new("ImageLabel", { Parent = pic, BackgroundTransparency = 1, Image = tostring(d.Image), ScaleType = Enum.ScaleType.Fit, Size = UDim2.fromScale(1, 1) })
+			end
+			if d.Badge ~= nil then
+				-- U.new, not U.text: U.text always clears the background
+				local bd = U.new("TextLabel", { Parent = fr, Text = tostring(d.Badge), FontFace = F.Bold, TextSize = 10, TextColor3 = T.OnAccent, BackgroundTransparency = 0, BackgroundColor3 = T.Accent, Position = UDim2.fromOffset(10, 10), Size = UDim2.fromOffset(0, 16), AutomaticSize = Enum.AutomaticSize.X, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 3 })
+				U.corner(bd, 6)
+				U.pad(bd, 0, 5, 0, 5)
+			end
+			t.check = U.new("Frame", { Parent = fr, BackgroundColor3 = T.Accent, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -9, 0, 9), Size = UDim2.fromOffset(18, 18), ZIndex = 3, Visible = false })
+			U.round(t.check)
+			U.icon("check", t.check, 10, T.OnAccent, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+			t.label = U.text({ Parent = fr, Text = tostring(d.Text or t.key), FontFace = F.SemiBold, TextSize = 11, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 4, 1, -2), Size = UDim2.new(1, -8, 0, LABEL), TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd, Visible = LABEL > 0 })
+			U.hover(fr, function() if not isOn(t.key) then t.stroke.Color = T.BorderHi end end, function() paint(t) end)
+			U.onClick(fr, function()
+				if e.Multi then
+					e.Value[t.key] = (not e.Value[t.key]) or nil
+				elseif e.Value == t.key and o.Deselect then
+					e.Value = nil
+				else
+					e.Value = t.key
+				end
+				paintAll()
+				U.safe(o.Callback, e:Get(), t.item)
+			end)
+			paint(t)
+			tiles[i] = t
+		end
+		empty.Visible = #tiles == 0 and o.EmptyText ~= false
+		if layout then layout(true) end
+	end
+
+	layout = w:_Watch(self, row, function(W)
+		local cols = o.Columns or math.max(1, math.floor((W + GAP) / (MIN + GAP)))
+		local tw = math.floor((W - GAP * (cols - 1)) / cols)
+		local th = tw + LABEL
+		for i, t in ipairs(tiles) do
+			local c, r = (i - 1) % cols, math.floor((i - 1) / cols)
+			t.frame.Position = UDim2.fromOffset(c * (tw + GAP), r * (th + GAP))
+			t.frame.Size = UDim2.fromOffset(tw, th)
+		end
+		local rows = math.ceil(#tiles / cols)
+		row.Size = UDim2.new(1, 0, 0, rows > 0 and rows * (th + GAP) - GAP or (empty.Visible and 34 or 0))
+	end)
+
+	function e:Get()
+		if not e.Multi then return e.Value end
+		local out = {}
+		for _, t in ipairs(tiles) do
+			if e.Value[t.key] then table.insert(out, t.key) end
+		end
+		return out
+	end
+	function e:Set(v, silent)
+		if e.Multi then
+			e.Value = {}
+			for _, k in ipairs(type(v) == "table" and v or {}) do e.Value[k] = true end
+		else
+			e.Value = v
+		end
+		paintAll()
+		if not silent then U.safe(o.Callback, e:Get()) end
+	end
+	function e:Refresh(items, keep)
+		e.Items = table.clone(items or {})
+		if not keep then e.Value = e.Multi and {} or nil end
+		build(e.Items)
+	end
+	function e:GetItem(k)
+		for _, t in ipairs(tiles) do
+			if t.key == k then return t.item end
+		end
+		return nil
+	end
+	e:Refresh(o.Items or {}, true)
+	if o.Default ~= nil then e:Set(o.Default, true) end
+	w:_Flag(o.Flag, e)
+	return e
+end
+
+-- several buttons side by side (they wrap to more lines on narrow rows)
+-- Buttons: { { Name, Primary?, Danger?, Callback } }
+function Container:ButtonRow(o: ButtonRowOptions)
+	local w = self.Window
+	local H = TOUCH and 36 or 32
+	local row = self:_NewRow(H)
+	local e = element(row, o)
+	e.Buttons = {}
+	for i, bo in ipairs(o.Buttons or {}) do
+		local danger, primary = bo.Danger == true, bo.Primary == true
+		local idle = primary and 0.55 or 0.86
+		local b = U.button({
+			Parent = row,
+			BackgroundColor3 = danger and T.Danger or T.Accent,
+			BackgroundTransparency = idle,
+			FontFace = F.SemiBold,
+			TextSize = 12,
+			TextColor3 = danger and T.DangerText or T.Text,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			LayoutOrder = i,
+		})
+		U.corner(b, 8)
+		U.stroke(b, danger and T.Danger or T.Accent, danger and 0.55 or 0.45)
+		Tr.Register(b, bo.Name or "")
+		U.hover(b, function() U.tween(b, 0.12, { BackgroundTransparency = idle - 0.12 }) end, function() U.tween(b, 0.12, { BackgroundTransparency = idle }) end)
+		U.onClick(b, function() U.safe(bo.Callback) end)
+		e.Buttons[i] = b
+	end
+	w:_Watch(self, row, function(W)
+		local n = #e.Buttons
+		if n == 0 then return end
+		local gap = 6
+		local per = n
+		while per > 1 and (W - (per - 1) * gap) / per < (o.MinWidth or 66) do per -= 1 end
+		local rows = math.ceil(n / per)
+		local bw = (W - (per - 1) * gap) / per
+		for i, b in ipairs(e.Buttons) do
+			local c, r = (i - 1) % per, math.floor((i - 1) / per)
+			b.Position = UDim2.fromOffset(math.floor(c * (bw + gap)), r * (H + gap))
+			b.Size = UDim2.fromOffset(math.floor(bw), H)
+		end
+		row.Size = UDim2.new(1, 0, 0, rows * H + (rows - 1) * gap)
+	end)
+	function e:SetText(i, t) if e.Buttons[i] then Tr.Register(e.Buttons[i], t) end end
+	return e
+end
+
+---------------------------------------------------------------------------
+-- Workspace: a big pop-up editor above the hub — side column, toolbar,
+-- a list card and a details card. Every pane is a normal container, so any
+-- element (TileGrid, ReorderList, Stepper, Segmented…) can go anywhere.
+---------------------------------------------------------------------------
+local Workspace = {}
+Workspace.__index = Workspace
+
+-- a light tab per pane so every element works unchanged (relayout, sliders, drags)
+local function paneTab(w, page)
+	return setmetatable({ Window = w, Name = "", Page = page, Sections = {}, _relayouts = {}, NoIndex = true }, Tab)
+end
+
+local function paneScroll(parent, padX)
+	local sc = U.new("ScrollingFrame", {
+		Parent = parent,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = T.Accent,
+	})
+	U.new("UIPadding", { Parent = sc, PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 14) })
+	local inner = U.new("Frame", { Parent = sc, BackgroundTransparency = 1, Position = UDim2.fromOffset(padX, 0), Size = UDim2.new(1, -padX * 2, 0, 0), AutomaticSize = Enum.AutomaticSize.Y })
+	U.list(inner, 10)
+	return sc, inner
+end
+
+function Window:Workspace(o: WorkspaceOptions?)
+	o = o or {}
+	local w = self
+	local ws = setmetatable({ Window = w, Options = o, Tools = {}, Pane = "main", IsOpen = false, Offset = Vector2.zero }, Workspace)
+
+	-- screen-wide layer: dimmed backdrop + the floating card
+	local layer = U.new("Frame", { Parent = w.Gui, Name = "Workspace", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 5, Visible = false })
+	local dim = U.button({ Parent = layer, BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.45, Size = UDim2.fromScale(1, 1) })
+	dim:SetAttribute("NebulaNoTheme", true)
+	if o.CloseOnBackdrop then U.onClick(dim, function() ws:Close() end) end
+	local card = U.new("Frame", { Parent = layer, BackgroundColor3 = T.Surface, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ZIndex = 2, Active = true, ClipsDescendants = true })
+	U.corner(card, 16)
+	local rim = U.stroke(card, T.White, 0, 1.2)
+	U.new("UIGradient", { Parent = rim, Rotation = 35, Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, T.Accent), ColorSequenceKeypoint.new(0.3, T.Border),
+		ColorSequenceKeypoint.new(0.7, T.Border), ColorSequenceKeypoint.new(1, T.Accent2),
+	}) })
+	ws.Scale = U.new("UIScale", { Parent = card })
+	ws.Layer, ws.Card = layer, card
+
+	-- side column background
+	ws.SideBg = U.new("Frame", { Parent = card, BackgroundColor3 = T.Sidebar })
+	U.new("Frame", { Parent = ws.SideBg, BackgroundColor3 = T.Border, AnchorPoint = Vector2.new(1, 0), Position = UDim2.fromScale(1, 0), Size = UDim2.new(0, 1, 1, 0) })
+
+	-- head: back + close, title, description (drag the pop-up by it)
+	local head = U.new("Frame", { Parent = card, BackgroundTransparency = 1, ZIndex = 2 })
+	ws.Head = head
+	local back = U.button({ Parent = head, BackgroundColor3 = T.Elevated, BackgroundTransparency = 0, Size = UDim2.fromOffset(0, 30), AutomaticSize = Enum.AutomaticSize.X, ZIndex = 3 })
+	U.corner(back, 8)
+	U.stroke(back, T.Border)
+	U.pad(back, 0, 12, 0, 28)
+	U.icon("back", back, 11, T.Glow, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -18, 0.5, 0) })
+	local backL = U.text({ Parent = back, FontFace = F.SemiBold, TextSize = 12, Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X })
+	Tr.Register(backL, o.BackText or "Back")
+	U.hover(back, function() back.BackgroundColor3 = T.Elevated2 end, function() back.BackgroundColor3 = T.Elevated end)
+	U.onClick(back, function() ws:Close() end)
+	ws.Back = back
+	ws.TitleL = U.text({ Parent = head, FontFace = F.Title, TextSize = 22, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+	ws.TitleL:SetAttribute("NebulaTitle", true)
+	U.applySize(ws.TitleL)
+	Tr.Register(ws.TitleL, o.Title or "Editor")
+	ws.DescL = U.text({ Parent = head, TextSize = 11, TextColor3 = T.Muted, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+	if o.Description then Tr.Register(ws.DescL, o.Description) end
+	local base
+	U.drag(w, head, function() base = ws.Offset end, function(d)
+		ws.Offset = base + d
+		ws:_Place()
+	end)
+
+	local close = U.button({ Parent = card, BackgroundColor3 = T.Elevated, AnchorPoint = Vector2.new(1, 0), Size = UDim2.fromOffset(30, 30), ZIndex = 4 })
+	U.corner(close, 8)
+	local cic = U.icon("close", close, 12, T.Muted, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	U.hover(close, function() close.BackgroundTransparency = 0; U.iconColor(cic, T.Text) end, function() close.BackgroundTransparency = 1; U.iconColor(cic, T.Muted) end)
+	U.onClick(close, function() ws:Close() end)
+	ws.CloseBtn = close
+
+	-- side pane
+	ws.SideBody = U.new("Frame", { Parent = card, BackgroundTransparency = 1, ClipsDescendants = true })
+	local sideScroll, sideInner = paneScroll(ws.SideBody, 16)
+	ws.Side = Container.new(w, paneTab(w, sideScroll), sideInner, nil)
+
+	-- switcher (narrow pop-ups show one pane at a time)
+	ws.Switch = U.new("Frame", { Parent = card, BackgroundColor3 = T.Background, Visible = false })
+	U.corner(ws.Switch, 9)
+	U.stroke(ws.Switch, T.Border)
+
+	-- toolbar
+	local bar = U.new("Frame", { Parent = card, BackgroundTransparency = 1 })
+	ws.ToolLabel = U.text({ Parent = bar, FontFace = F.Bold, TextSize = 10, TextColor3 = T.Faint, Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X, Visible = false })
+	if o.ToolbarLabel then
+		Tr.Register(ws.ToolLabel, string.upper(o.ToolbarLabel))
+		ws.ToolLabel.Visible = true
+	end
+	local list = U.new("ScrollingFrame", {
+		Parent = bar,
+		BackgroundTransparency = 1,
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		ScrollBarThickness = 0,
+	})
+	local ll = U.list(list, 6, true)
+	ll.VerticalAlignment = Enum.VerticalAlignment.Center
+	ws.Bar, ws.ToolList = bar, list
+
+	-- list card + details card
+	local function paneCard(title)
+		local f = U.new("Frame", { Parent = card, BackgroundColor3 = T.Elevated, ClipsDescendants = true })
+		U.corner(f, 12)
+		U.stroke(f, T.Border)
+		local t = U.text({ Parent = f, FontFace = F.SemiBold, TextSize = 14, Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 44), TextTruncate = Enum.TextTruncate.AtEnd })
+		Tr.Register(t, title)
+		U.new("Frame", { Parent = f, BackgroundColor3 = T.Border, Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 0, 1) })
+		local body = U.new("Frame", { Parent = f, BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 45), Size = UDim2.new(1, 0, 1, -45) })
+		local sc, inner = paneScroll(body, 14)
+		return f, t, Container.new(w, paneTab(w, sc), inner, nil)
+	end
+	ws.MainCard, ws.MainTitleL, ws.Main = paneCard(o.MainTitle or "List")
+	ws.InspCard, ws.InspTitleL, ws.Inspector = paneCard(o.InspectorTitle or "Details")
+	ws.MainName, ws.InspName = o.MainTitle or "List", o.InspectorTitle or "Details"
+	ws.SideName = o.SideTitle or "Options"
+
+	ws.Hint = U.text({ Parent = card, TextSize = 11, TextColor3 = T.Faint, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
+	if o.Hint then Tr.Register(ws.Hint, o.Hint) end
+
+	-- dropdowns / dialogs opened from the pop-up are drawn above it (screen-wide, so they're never clipped by the card)
+	ws.Overlay = U.new("Frame", { Parent = layer, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 3 })
+	ws.OverlayScale = U.new("UIScale", { Parent = ws.Overlay })
+
+	w:_Connect(w.Gui:GetPropertyChangedSignal("AbsoluteSize"), function() if ws.IsOpen then ws:_Layout() end end)
+	table.insert(Tr.Listeners, function()
+		if not layer.Parent then return "remove" end
+		if ws.IsOpen then ws:_Layout() end
+	end)
+	w._workspaces = w._workspaces or {}
+	table.insert(w._workspaces, ws)
+	return ws
+end
+
+function Workspace:_Place()
+	local w = self.Window
+	local scr = w.Gui.AbsoluteSize
+	local s = self.Card.AbsoluteSize
+	local mx, my = math.max(0, (scr.X - s.X) / 2), math.max(0, (scr.Y - s.Y) / 2)
+	self.Offset = Vector2.new(math.clamp(self.Offset.X, -mx, mx), math.clamp(self.Offset.Y, -my, my))
+	self.Card.Position = UDim2.new(0.5, self.Offset.X, 0.5, self.Offset.Y)
+end
+
+function Workspace:_Switcher(keys)
+	local sig = table.concat(keys, ",") .. "|" .. self.Pane
+	if self._switchSig == sig then return end
+	self._switchSig = sig
+	for _, c in ipairs(self.Switch:GetChildren()) do
+		if c:IsA("GuiButton") then c:Destroy() end
+	end
+	local names = { side = self.SideName, main = self.MainName, inspector = self.InspName }
+	local n = #keys
+	for i, k in ipairs(keys) do
+		local on = self.Pane == k
+		local b = U.button({
+			Parent = self.Switch,
+			BackgroundColor3 = T.Accent,
+			BackgroundTransparency = on and 0.78 or 1,
+			Position = UDim2.new((i - 1) / n, 3, 0, 3),
+			Size = UDim2.new(1 / n, -6, 1, -6),
+			FontFace = on and F.Bold or F.SemiBold,
+			TextSize = 12,
+			TextColor3 = on and T.Text or T.Muted,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+		})
+		U.corner(b, 7)
+		if on then U.stroke(b, T.Accent, 0.4) end
+		Tr.Register(b, names[k])
+		U.onClick(b, function() self:ShowPane(k) end)
+	end
+end
+
+-- design-pixel layout; three modes: wide (3 columns), medium (side + one pane), narrow (one pane)
+function Workspace:_Layout()
+	local w, o = self.Window, self.Options
+	local us = w.UserScale
+	local scr = w.Gui.AbsoluteSize / us
+	if scr.X <= 0 then return end
+	local size = typeof(o.Size) == "Vector2" and o.Size or (w.IsMobile and Vector2.new(9999, 9999) or Vector2.new(1040, 640))
+	local W = math.floor(math.max(320, math.min(size.X, scr.X - 16)))
+	local H = math.floor(math.max(260, math.min(size.Y, scr.Y - 16)))
+	self.Card.Size = UDim2.fromOffset(W, H)
+	self.Scale.Scale = us
+	self.OverlayScale.Scale = us
+	self.Overlay.Size = UDim2.fromOffset(scr.X, scr.Y)
+
+	local SW = math.clamp(math.floor(W * 0.26), 220, o.SideWidth or 290)
+	local IW = math.clamp(math.floor(W * 0.3), 250, o.InspectorWidth or 330)
+	local mode = (W >= SW + IW + 330) and "wide" or ((W >= SW + 330) and "medium" or "narrow")
+	self.Mode = mode
+	if mode == "medium" and self.Pane == "side" then self.Pane = "main" end
+
+	local hintH = self.Hint.Text ~= "" and U.measureH(self.Hint.Text, 11, W) or 0
+	local backW = self.Back.AbsoluteSize.X / math.max(self.Scale.Scale, 0.01)
+	self.CloseBtn.Position = UDim2.new(1, -12, 0, 12)
+
+	local headH
+	if mode == "narrow" then
+		self.SideBg.Visible = false
+		self.Back.Position = UDim2.fromOffset(12, 12)
+		local tx = 12 + backW + 12
+		self.TitleL.TextWrapped = false
+		self.TitleL.TextTruncate = Enum.TextTruncate.AtEnd
+		self.TitleL.Position = UDim2.fromOffset(tx, 12)
+		self.TitleL.Size = UDim2.fromOffset(math.max(0, W - tx - 52), 30)
+		self.TitleL.TextYAlignment = Enum.TextYAlignment.Center
+		self.DescL.Visible = false
+		headH = 54
+		self.Head.Position, self.Head.Size = UDim2.new(), UDim2.fromOffset(W, headH)
+	else
+		self.SideBg.Visible = true
+		self.SideBg.Position, self.SideBg.Size = UDim2.new(), UDim2.fromOffset(SW, H)
+		self.Back.Position = UDim2.fromOffset(16, 16)
+		local tw = SW - 32
+		self.TitleL.TextWrapped = true
+		self.TitleL.TextTruncate = Enum.TextTruncate.None
+		self.TitleL.TextYAlignment = Enum.TextYAlignment.Top
+		local th = math.max(26, U.measureH(self.TitleL.Text, 22, tw) + 4)
+		self.TitleL.Position = UDim2.fromOffset(16, 60)
+		self.TitleL.Size = UDim2.fromOffset(tw, th)
+		local dh = self.DescL.Text ~= "" and U.measureH(self.DescL.Text, 11, tw) or 0
+		self.DescL.Visible = dh > 0
+		self.DescL.Position = UDim2.fromOffset(16, 60 + th + 4)
+		self.DescL.Size = UDim2.fromOffset(tw, dh)
+		headH = 60 + th + (dh > 0 and dh + 4 or 0) + 10
+		self.Head.Position, self.Head.Size = UDim2.new(), UDim2.fromOffset(SW, headH)
+	end
+
+	local function put(f, x, y, fw, fh, vis)
+		f.Visible = vis ~= false
+		f.Position, f.Size = UDim2.fromOffset(x, y), UDim2.fromOffset(math.max(0, fw), math.max(0, fh))
+	end
+	local bottom = H - (hintH > 0 and hintH + 18 or 12)
+	local rx, rw, top
+	if mode == "narrow" then
+		rx, rw = 12, W - 24
+		self.Switch.Visible = true
+		self:_Switcher({ "side", "main", "inspector" })
+		put(self.Switch, rx, headH, rw, 34)
+		top = headH + 44
+		if self.Pane == "side" then
+			put(self.SideBody, 0, top, W, bottom - top)
+			self.Bar.Visible, self.MainCard.Visible, self.InspCard.Visible = false, false, false
+		else
+			self.SideBody.Visible = false
+		end
+	else
+		rx, rw = SW + 14, W - SW - 28
+		put(self.SideBody, 0, headH, SW, H - headH)
+		top = 54
+		if mode == "medium" then
+			self.Switch.Visible = true
+			self:_Switcher({ "main", "inspector" })
+			put(self.Switch, rx, 12, rw - 42, 34)
+			top = 56
+		else
+			self.Switch.Visible = false
+		end
+	end
+
+	local barH = #self.Tools > 0 and 36 or 0
+	if not (mode == "narrow" and self.Pane == "side") then
+		local by = (mode == "wide") and 12 or top
+		local lw = self.ToolLabel.Visible and (U.measure(self.ToolLabel.Text, 10).X + 10) or 0
+		put(self.Bar, rx, by, (mode == "wide") and (rw - 42) or rw, barH, barH > 0)
+		self.ToolList.Position = UDim2.fromOffset(lw, 0)
+		self.ToolList.Size = UDim2.new(1, -lw, 1, 0)
+		local cy = (mode == "wide") and (12 + (barH > 0 and barH + 10 or 30)) or (top + (barH > 0 and barH + 10 or 0))
+		local ch = bottom - cy
+		if mode == "wide" then
+			put(self.MainCard, rx, cy, rw - IW - 12, ch)
+			put(self.InspCard, rx + rw - IW, cy, IW, ch)
+		else
+			put(self.MainCard, rx, cy, rw, ch, self.Pane == "main")
+			put(self.InspCard, rx, cy, rw, ch, self.Pane == "inspector")
+		end
+	end
+	put(self.Hint, rx, H - hintH - 10, rw, hintH, hintH > 0)
+	self:_Place()
+	for _, c in ipairs({ self.Side, self.Main, self.Inspector }) do c.Tab:_RelayoutSoon() end
+end
+
+function Workspace:Open()
+	local w = self.Window
+	if self.IsOpen then return self end
+	w:_ClosePopup()
+	if w._openPanel then w:ClosePanel() end
+	self.IsOpen = true
+	w._activeWorkspace = self
+	if not w.Visible then w:SetVisible(true) end
+	self.Layer.Visible = true
+	self:_Layout()
+	task.defer(function() if self.IsOpen then self:_Layout() end end) -- the back button's width is known one frame later
+	self.Card.Position = UDim2.new(0.5, self.Offset.X, 0.5, self.Offset.Y + 18)
+	U.tween(self.Card, 0.25, { Position = UDim2.new(0.5, self.Offset.X, 0.5, self.Offset.Y) }, Enum.EasingStyle.Quint)
+	return self
+end
+
+function Workspace:Close()
+	if not self.IsOpen then return end
+	local w = self.Window
+	self.IsOpen = false
+	if w._activeWorkspace == self then w._activeWorkspace = nil end
+	w:_ClosePopup()
+	self.Layer.Visible = false
+	U.safe(self.Options.OnClose)
+end
+
+function Workspace:Toggle() if self.IsOpen then self:Close() else self:Open() end end
+
+-- hub hidden (key, minimize, black hole) -> pop-up hidden too, and back when the hub returns
+function Workspace:_SyncVisible()
+	self.Layer.Visible = self.IsOpen and self.Window.Visible
+end
+
+function Workspace:ShowPane(name)
+	if name ~= "side" and name ~= "main" and name ~= "inspector" then return end
+	self.Pane = name
+	if self.IsOpen then self:_Layout() end
+end
+
+-- tool button in the top bar; returns { SetActive, SetText, SetVisible, SetDisabled }
+function Workspace:Tool(o: WorkspaceToolOptions)
+	local danger = o.Danger == true
+	local b = U.button({ Parent = self.ToolList, BackgroundColor3 = danger and T.Danger or T.Elevated, BackgroundTransparency = danger and 0.86 or 0, Size = UDim2.new(0, 0, 0, 32), AutomaticSize = Enum.AutomaticSize.X, LayoutOrder = #self.Tools + 1 })
+	U.corner(b, 9)
+	local st = U.stroke(b, danger and T.Danger or T.Border, danger and 0.5 or 0)
+	U.pad(b, 0, 14, 0, o.Icon and 34 or 14)
+	if o.Icon then U.icon(o.Icon, b, 13, danger and T.DangerText or T.Glow, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -22, 0.5, 0) }) end
+	local l = U.text({ Parent = b, FontFace = F.SemiBold, TextSize = 12, TextColor3 = danger and T.DangerText or T.Text, Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X })
+	Tr.Register(l, o.Name or "")
+	local tool = { Button = b, Active = false, Disabled = false }
+	local function paint()
+		if tool.Active then
+			st.Color, st.Thickness, st.Transparency = T.Accent, 1.6, 0
+		else
+			st.Color, st.Thickness, st.Transparency = danger and T.Danger or T.Border, 1, danger and 0.5 or 0
+		end
+		b.BackgroundTransparency = tool.Disabled and 0.6 or (danger and 0.86 or 0)
+		l.TextTransparency = tool.Disabled and 0.5 or 0
+	end
+	U.hover(b, function() if not tool.Disabled and not danger then b.BackgroundColor3 = T.Elevated2 end end, function() if not danger then b.BackgroundColor3 = T.Elevated end end)
+	U.onClick(b, function() if not tool.Disabled then U.safe(o.Callback, tool) end end)
+	function tool:SetActive(v) tool.Active = v == true; paint() end
+	function tool:SetDisabled(v) tool.Disabled = v == true; paint() end
+	function tool:SetText(t) Tr.Register(l, t) end
+	function tool:SetVisible(v) b.Visible = v end
+	table.insert(self.Tools, tool)
+	if self.IsOpen then self:_Layout() end
+	return tool
+end
+
+-- only one tool lit at a time (pass nil to clear)
+function Workspace:SetActiveTool(tool)
+	for _, t in ipairs(self.Tools) do t:SetActive(t == tool) end
+end
+
+function Workspace:SetTitle(t) Tr.Register(self.TitleL, t); if self.IsOpen then self:_Layout() end end
+function Workspace:SetDescription(t) Tr.Register(self.DescL, t or ""); if self.IsOpen then self:_Layout() end end
+function Workspace:SetHint(t) Tr.Register(self.Hint, t or ""); if self.IsOpen then self:_Layout() end end
+function Workspace:SetMainTitle(t) self.MainName = t; Tr.Register(self.MainTitleL, t); self._switchSig = nil; if self.IsOpen then self:_Layout() end end
+function Workspace:SetInspectorTitle(t) self.InspName = t; Tr.Register(self.InspTitleL, t); self._switchSig = nil; if self.IsOpen then self:_Layout() end end
+
+function Workspace:Destroy()
+	self:Close()
+	local w = self.Window
+	local i = w._workspaces and table.find(w._workspaces, self)
+	if i then table.remove(w._workspaces, i) end
+	self.Layer:Destroy()
+end
+
+---------------------------------------------------------------------------
 -- Tag every element's row with its type, so search can say what each result is
 ---------------------------------------------------------------------------
 do
@@ -5511,6 +6120,7 @@ do
 		Stepper = "Stepper", Segmented = "Selector", Keybind = "Keybind", Colorpicker = "Color",
 		Paragraph = "Paragraph", Value = "Value", InfoBox = "Information", Collapsible = "Group",
 		Header = "Header", Gear = "Settings", ReorderList = "List", Label = "Label", Card = "Card",
+		TileGrid = "Tiles", ButtonRow = "Buttons",
 	}
 	for method, kind in pairs(kinds) do
 		local original = Container[method]

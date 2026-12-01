@@ -89,6 +89,81 @@ ab:InfoBox({
 	Text = "Each step waits for its conditions, then casts that copy's ability (#1 is the first one placed). Time counts from the previous cast. Copies that aren't on the map are skipped. Cycle starts again from the first step; Once stops after the last.",
 })
 
+-- Workspace pop-up: a step-by-step placement editor built only from generic pieces ----
+-- (Workspace = side column + toolbar + list card + details card; any element goes in any pane)
+local editor = Window:Workspace({
+	Title = "Placement plan",
+	Description = "Build the order your units are placed and upgraded",
+	ToolbarLabel = "Add",
+	SideTitle = "Team", MainTitle = "Steps", InspectorTitle = "Edit step",
+	Hint = "Pick a unit, then a block. Click a step to edit it; new blocks go right after the selected one.",
+})
+local units = {
+	{ Text = "Carrot (Ultra)", Image = "rbxassetid://0", Color = "#F472B6" },
+	{ Text = "Sprintwagon", Image = "rbxassetid://0", Color = "#FACC15" },
+	{ Text = "Kazzy", Image = "rbxassetid://0", Color = "#8B5CF6" },
+}
+editor.Side:Segmented({ Name = "Place by", Options = { "Units", "Slots" }, Default = "Units" })
+editor.Side:SubLabel("Your team (pick one, then a block)")
+local team = editor.Side:TileGrid({ Items = units, Default = "Carrot (Ultra)" })
+
+local plan = {}
+local selected = 0
+local stepList
+local function describe(st)
+	if st.kind == "Place" then return "Place " .. st.unit .. " #" .. st.copy end
+	if st.kind == "Upgrade" then return "Upgrade " .. st.unit .. " #" .. st.copy .. " +" .. st.levels end
+	return "Wait " .. st.seconds .. "s"
+end
+local function render()
+	local items = {}
+	for i, st in ipairs(plan) do items[i] = describe(st) end
+	stepList:Set(items, true)
+	stepList:SetActive(selected > 0 and selected or nil)
+end
+local function inspect(i)
+	selected = i
+	render()
+	local insp = editor.Inspector
+	insp:Clear()
+	local st = plan[i]
+	if not st then
+		insp:Label("Select a step to edit it.")
+		return
+	end
+	editor:SetInspectorTitle("Step " .. i)
+	if st.copy then insp:Stepper({ Name = "Which copy", Min = 1, Max = 6, Default = st.copy, Callback = function(v) st.copy = v; render() end }) end
+	if st.levels then insp:Stepper({ Name = "How many levels", Min = 1, Max = 15, Default = st.levels, Callback = function(v) st.levels = v; render() end }) end
+	if st.seconds then insp:Stepper({ Name = "Seconds", Min = 1, Max = 120, Default = st.seconds, Callback = function(v) st.seconds = v; render() end }) end
+	insp:Stepper({ Name = "Only from wave", Min = 0, Max = 50, Default = st.wave or 0, Callback = function(v) st.wave = v end })
+	insp:ButtonRow({ Buttons = {
+		{ Name = "Up", Callback = function() if i > 1 then plan[i], plan[i - 1] = plan[i - 1], plan[i]; inspect(i - 1) end end },
+		{ Name = "Down", Callback = function() if i < #plan then plan[i], plan[i + 1] = plan[i + 1], plan[i]; inspect(i + 1) end end },
+		{ Name = "Copy", Callback = function() table.insert(plan, i + 1, table.clone(st)); inspect(i + 1) end },
+		{ Name = "Delete", Danger = true, Callback = function() table.remove(plan, i); inspect(math.min(i, #plan)) end },
+	} })
+end
+stepList = editor.Main:ReorderList({
+	Items = {}, Removable = false, Arrows = false,
+	EmptyText = "No steps yet: pick a unit and add a block",
+	OnClick = function(_, i) inspect(i); editor:ShowPane("inspector") end, -- narrow screens jump to the details
+	OnMove = function(_, from, to) local st = table.remove(plan, from); table.insert(plan, to, st); inspect(to) end,
+})
+local function add(kind, extra)
+	local st = { kind = kind, unit = team:Get() or "?", copy = 1 }
+	for k, v in pairs(extra or {}) do st[k] = v end
+	table.insert(plan, selected + 1, st)
+	inspect(selected + 1)
+end
+editor:Tool({ Name = "Place", Icon = "plus", Callback = function() add("Place") end })
+editor:Tool({ Name = "Upgrade", Callback = function() add("Upgrade", { levels = 1 }) end })
+editor:Tool({ Name = "Wait", Callback = function() add("Wait", { unit = nil, copy = nil, seconds = 5 }) end })
+editor:Tool({ Name = "Clear all", Danger = true, Callback = function() plan = {}; inspect(0) end })
+inspect(0)
+
+local auto = Farm:Section({ Name = "Auto Play", Side = "Left" })
+auto:Button({ Name = "Open placement editor", Primary = true, Callback = function() editor:Open() end })
+
 -- Configs + interface extras (UI size, hide, low CPU, FPS boost, hide character…) ---
 Window:ConfigSection(Settings)
 Window:SettingsSection(Settings)

@@ -98,7 +98,7 @@ Every element is available on a `Section` and on a `Collapsible`. Elements that 
 | `Slider` | `Name, Min, Max, Step, Default, Suffix?, ApplyOnRelease? (callback only when the drag ends), Flag, Callback(number)` | |
 | `Input` | `Name, Placeholder?, Default?, Numeric?, Live?, Width?, Flag, Callback(text)` | |
 | `Dropdown` | `Name, Options, Default?, Multi?, Placeholder?, Width?, Search?, Flag, Callback(value \| {values})` | `:Refresh(options, keepSelection?)` |
-| `Button` | `Name, Primary?, Callback()` | `:SetText(text)` |
+| `Button` | `Name, Primary?, Danger?, Callback()` | `:SetText(text)` |
 | `Stepper` | `Name, Min?, Max?, Step?, Default?, Flag, Callback(number)` | |
 | `Segmented` | `Name, Options, Default?, Width?, Flag, Callback(option)` | |
 | `Keybind` | `Name, Default?, Flag, Callback()` (key pressed), `Changed(KeyCode?)` | |
@@ -115,6 +115,10 @@ Every element is available on a `Section` and on a `Collapsible`. Elements that 
 | `Spacer` | height (number) | |
 | `Gear` | `Name, Description?, Title?, Build(panel)` | `:Open()`, `:Close()` |
 | `Colorpicker` | `Name, Default (Color3), Flag, Callback(Color3)` | `:SetColor(c)`, `:GetColor()` (`:Get()` returns hex for configs) |
+| `TileGrid` | `Items` (values or `{ Text, Image?, Value?, Color? (ring), Badge? }`), `Default?, Multi?, Deselect?, TileSize? (min width, 92), Columns?, ShowText?, EmptyText?, Flag, Callback(value, item)` | `:Refresh(items, keepSelection?)`, `:GetItem(value)` |
+| `ButtonRow` | `Buttons = { { Name, Primary?, Danger?, Callback } }`, `MinWidth?` (wraps to more lines below it) | `:SetText(i, text)` |
+
+Every container (section, collapsible, side panel, workspace pane) also has `:Clear()`, which removes all its elements, so a pane can be rebuilt (e.g. a details panel that changes with the selection).
 
 Any element with a name and a control (Toggle, Slider-free rows like Dropdown, Input, Stepper, Segmented, Keybind, Colorpicker) accepts `Settings = function(panel) ... end`: a gear appears next to the control and opens the side panel, where `panel` has every element.
 
@@ -125,6 +129,30 @@ The whole UI hides while Roblox's own menu (Esc / Leave) is open, so it never co
 Every element has `:SetName(text)`; MacLib names (`UpdateName`, `SetVisibility`, `UpdateSelection`, `InsertOptions`, `UpdateText`, `GetInput`) work as aliases.
 
 Option names in `Segmented` are shown translated, but callbacks always receive the original value. Dropdown options and list items are never translated.
+
+### Workspace (pop-up editor)
+
+A big pop-up above the hub for editors that don't fit in a tab: a side column (back button, title,
+description, then any elements), a toolbar, a list card and a details card. Every pane is a normal
+container, so it is not tied to one feature (step-by-step placement, macro editor, loadouts…).
+
+```lua
+local ws = Window:Workspace({
+	Title = "Placement plan", Description = "…", Hint = "footer tip", ToolbarLabel = "Add",
+	SideTitle = "Team", MainTitle = "Steps", InspectorTitle = "Edit step",
+	Size = Vector2.new(1040, 640), -- optional; phones use the whole screen
+	OnClose = function() end,
+})
+ws.Side:TileGrid({ Items = units })          -- ws.Side / ws.Main / ws.Inspector take any element
+local list = ws.Main:ReorderList({ OnClick = function(_, i) ws.Inspector:Clear() --[[ build fields ]] end })
+local place = ws:Tool({ Name = "Place", Icon = "plus", Callback = function(tool) end }) -- :SetActive, :SetDisabled, :SetText
+ws:Open()  -- :Close(), :Toggle(), :ShowPane("side" | "main" | "inspector"), :SetTitle/SetDescription/SetHint/SetMainTitle/SetInspectorTitle
+```
+
+Wide pop-ups show the three columns; medium ones keep the side column and switch between list and
+details; narrow ones (phones) switch between all three with the tabs under the title. Dropdowns and
+dialogs opened inside are drawn above it, and it hides together with the hub. `example.lua` builds a
+full step-by-step editor with it.
 
 ### ReorderList options
 
